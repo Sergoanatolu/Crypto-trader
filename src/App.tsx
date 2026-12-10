@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Filter, Search, Star } from 'lucide-react'
 import { AutoChart } from './AutoChart'
-import { BreakoutScanner } from './BreakoutScanner'
 import { formatPrice } from './prices'
 import './App.css'
 import { useSavedState } from './useSavedState'
@@ -23,8 +22,6 @@ function App() {
   const [marketData, setMarketData] = useState(fallbackMarkets)
   const [selected, setSelected] = useState('BTCUSDT')
   const [query, setQuery] = useState('')
-  const [scanner, setScanner] = useState(false)
-  const [chartRequest, setChartRequest] = useState<{ id: number; frame: string } | undefined>()
   const [chartQuote, setChartQuote] = useState<{ symbol: string; price: number; pulse: number; direction: 'up' | 'down' } | null>(null)
   const handleChartPrice = useCallback((symbol: string, price: number) => {
     setChartQuote((previous) => {
@@ -46,7 +43,7 @@ function App() {
           return { symbol: item.symbol, name: item.baseAsset, quoteVolume: Number(ticker?.quoteVolume ?? 0), price: Number(ticker?.lastPrice ?? 0).toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker?.priceChangePercent ?? 0) }
         })
         if (liveMarkets.length) setMarketData(liveMarkets)
-      } catch { /* Public API is optional; fallback data keeps the scanner available. */ }
+      } catch { /* Public API is optional; fallback data keeps the market list available. */ }
     }
     void loadMarkets()
   }, [])
@@ -90,18 +87,15 @@ function App() {
       <section className="workspace">
         <aside className="sidebar">
           <div className="side-title"><h1>Futures</h1></div>
-          <div className="scanner-tabs"><button aria-pressed={!scanner} onClick={() => setScanner(false)}>Усі монети</button><button aria-pressed={scanner} onClick={() => setScanner(true)}>Пробої</button></div>
-          {scanner ? <BreakoutScanner markets={marketData} onSelect={(symbol) => { setSelected(symbol); setChartRequest({ id: Date.now(), frame: '5m' }) }} /> : <>
           <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search symbol..." /><kbd>/</kbd></div>
           <div className="filters"><span>ALL {marketData.length}</span><button><Filter size={13} /> Filters</button></div>
           {favoritesStorageError && <p role="status">Не вдалося зберегти обране: сховище браузера недоступне.</p>}
           <div className="market-list">
             {filteredMarkets.map((market) => <button key={market.symbol} className={`market-row ${selected === market.symbol ? 'selected' : ''}`} onClick={() => setSelected(market.symbol)}><span className={`coin-icon coin-${market.symbol.slice(0, 3)}`}>{market.symbol.slice(0, 1)}</span><span className="market-name"><strong>{market.symbol}</strong><small>{market.name}</small></span><span className="market-data"><strong key={market.pulse} className={`price-${market.direction ?? 'up'}`}>{market.price}</strong><small className={market.change >= 0 ? 'positive' : 'negative'}>{market.change >= 0 ? '+' : ''}{market.change.toFixed(2)}%</small></span><span className={`favorite-button ${market.favorite ? 'is-favorite' : ''}`} role="button" aria-label={`${market.favorite ? 'Remove' : 'Add'} ${market.symbol} ${market.favorite ? 'from' : 'to'} favorites`} onClick={(event) => { event.stopPropagation(); toggleFavorite(market.symbol) }}><Star size={12} fill={market.favorite ? 'currentColor' : 'none'} /></span></button>)}
           </div>
-          </>}
         </aside>
         <section className="content">
-          <div className="chart-panel tradingview-panel"><AutoChart symbol={selected} onPrice={handleChartPrice} chartRequest={chartRequest} /></div>
+          <div className="chart-panel tradingview-panel"><AutoChart symbol={selected} onPrice={handleChartPrice} /></div>
         </section>
       </section>
     </main>

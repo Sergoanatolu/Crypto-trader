@@ -17,7 +17,7 @@ import { Maximize, Minimize } from 'lucide-react'
 const frames = ['1m', '5m', '15m', '1H', '4H', '1D', '1W']
 const volumeFormatter = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 8 })
 
-export function AutoChart({ symbol, onPrice, chartRequest }: { symbol: string; onPrice: (symbol: string, price: number) => void; chartRequest?: { id: number; frame: string } }) {
+export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbol: string, price: number) => void }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -75,11 +75,6 @@ export function AutoChart({ symbol, onPrice, chartRequest }: { symbol: string; o
   }
   const [drawingApi, setDrawingApi] = useState<(DrawingChart & { identity: string }) | null>(null)
   const [frame, setFrame] = useState('5m')
-  const [appliedRequest, setAppliedRequest] = useState<number>()
-  if (chartRequest && chartRequest.id !== appliedRequest) {
-    setAppliedRequest(chartRequest.id)
-    setFrame(chartRequest.frame)
-  }
   const alerts = useLevelAlerts()
   const alertMonitor = useRef(alerts.evaluate)
   useEffect(() => { alertMonitor.current = alerts.evaluate }, [alerts.evaluate])

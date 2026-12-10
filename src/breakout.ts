@@ -4,11 +4,6 @@ export function distancePercent(price: number, level: number) {
   return Math.abs(price - level) / level * 100
 }
 
-export function selectReboundSetup(items: LevelAnalysis[], price: number, repeatedOnly = true) {
-  return items.filter((item) => !repeatedOnly || (item.rebounds >= 3 && item.state === 'Рівень утримується' && (item.level.kind === 'high' ? price <= item.level.price : price >= item.level.price)))
-    .sort((a, b) => Math.abs(a.level.price - price) - Math.abs(b.level.price - price))[0]
-}
-
 export function checklist(item: LevelAnalysis, unavailable: string[], volumeThreshold: number) {
   return [
     { label: 'Збіг зі старшим таймфреймом', passed: item.matchingFrames.length ? true : unavailable.length ? null : false },
