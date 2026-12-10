@@ -101,7 +101,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
   const alerts = useLevelAlerts()
   const alertMonitor = useRef(alerts.evaluate)
   useEffect(() => { alertMonitor.current = alerts.evaluate }, [alerts.evaluate])
-  const [showAlerts, setShowAlerts] = useState(false)
   const [day, setDay] = useState(kyivDay)
   const [retry, setRetry] = useState(0)
   const [showLevels, setShowLevels] = useState(true)
@@ -335,10 +334,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     </div>}
     <div className="local-chart" ref={container} />
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
-    <div className="alert-tray"><button onClick={() => setShowAlerts(!showAlerts)} aria-expanded={showAlerts}>Алерти · {alerts.events.length}</button>
-      {showAlerts && <div className="alert-feed"><p>Стеження лише за відкритою монетою та таймфреймом, поки сайт відкритий. Нові події після ввімкнення стеження.</p><button onClick={alerts.clear}>Очистити події</button>{!alerts.events.length && <p>Подій поки немає. Клікніть рівень → «Стежити».</p>}{alerts.events.map((event) => <p key={event.id}>{event.text}</p>)}</div>}
-      <span className="alert-live" role="status">{alerts.events[0]?.text}</span>
-    </div>
     {drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={drawingApi.identity} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>
 }
