@@ -69,6 +69,7 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .market-modes { display:flex; flex-wrap:wrap; gap:4px; }
 .market-modes button { background:transparent; padding:5px 6px; font-size:9px; }
 .market-modes button[aria-pressed=true] { color:var(--orange); border-color:#9a744d; }
+.market-modes select { flex:1; min-width:0; background:#161d18; border:1px solid #394139; border-radius:4px; padding:5px; color:var(--cream); font:inherit; font-size:10px; cursor:pointer; }
 .market-connection { font-size:9px; color:var(--muted); margin:10px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sidebar .market-list { max-height:calc(100vh - 285px); }
 .sidebar-setups { overflow:auto; max-height:calc(100vh - 300px); }

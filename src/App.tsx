@@ -110,8 +110,19 @@ function App() {
       <section className="workspace">
         <aside className="sidebar">
           <div className="side-title"><h1>Futures</h1></div>
-          <button className="open-scanner" aria-pressed={scannerOpen} onClick={() => setScannerOpen((v) => !v)}>Breakout Scanner {scannerOpen ? '▴' : '▾'}</button>
-          <div className="market-modes">{(['All', 'Favorites', 'Near Level', 'Compression', 'Consolidation', 'Breakout', 'Retest'] as const).map((value) => <button key={value} aria-pressed={mode === value} onClick={() => { setMode(value); if (!['All', 'Favorites'].includes(value)) setScannerOpen(true) }}>{value === 'All' ? 'Всі' : value === 'Favorites' ? 'Обрані' : value}</button>)}</div>
+          <button className="open-scanner" aria-pressed={scannerOpen} onClick={() => setScannerOpen((v) => !v)}>Сканер пробоїв {scannerOpen ? '▴' : '▾'}</button>
+          <div className="market-modes">
+            <button aria-pressed={mode === 'All'} onClick={() => setMode('All')}>Всі</button>
+            <button aria-pressed={mode === 'Favorites'} onClick={() => setMode('Favorites')}>Обрані</button>
+            <select aria-label="Ситуації сканера" value={['All', 'Favorites'].includes(mode) ? '' : mode} onChange={(event) => { if (event.target.value) { setMode(event.target.value as ScannerMode); setScannerOpen(true) } else setMode('All') }}>
+              <option value="">Ситуації…</option>
+              <option value="Near Level">Біля рівня</option>
+              <option value="Compression">Підтиснення</option>
+              <option value="Consolidation">Консолідація</option>
+              <option value="Breakout">Пробої</option>
+              <option value="Retest">Повторний тест</option>
+            </select>
+          </div>
           <p className="market-connection" role="status">{connection}{marketError && ` · ${marketError}`}</p>
           <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search symbol..." /><kbd>/</kbd></div>
           <div className="filters"><span>Всі {marketData.length}</span></div>

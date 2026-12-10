@@ -80,8 +80,8 @@ export function BreakoutScanner({ markets, favorites, mode, visible, onSelect, o
       setReplayMessage('Відтворення закритих свічок у Worker…')
     } catch (e) { setReplayMessage(String(e)); setReplaying(false); replayWorker.terminate() }
   }
-  return <section className="breakout-workspace" hidden={!visible} aria-label="Breakout Scanner">
-    <header className="scanner-heading"><strong>Breakout Scanner</strong><span>{markets.length} пар · {settings.frames.join(' / ')}</span><button onClick={() => { if (!running && settings.sound) { audio.current ??= new AudioContext(); void audio.current.resume() } setRunning((v) => !v) }} disabled={!markets.length}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button><button aria-expanded={editing} onClick={() => setEditing((v) => !v)}>Налаштування</button></header>
+  return <section className="breakout-workspace" hidden={!visible} aria-label="Сканер пробоїв">
+    <header className="scanner-heading"><strong>Сканер пробоїв</strong><span>{markets.length} пар · {settings.frames.join(' / ')}</span><button onClick={() => { if (!running && settings.sound) { audio.current ??= new AudioContext(); void audio.current.resume() } setRunning((v) => !v) }} disabled={!markets.length}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button><button aria-expanded={editing} onClick={() => setEditing((v) => !v)}>Налаштування</button></header>
     <div className="scanner-progress" role="status">{running ? cooldown > now ? `Ліміт Binance. Пауза до ${new Date(cooldown).toLocaleTimeString('uk-UA')}` : progress ? `${progress.completed}/${progress.total} · цикл ${progress.cycle + 1} · помилок ${progress.failed} · ${progress.symbol} ${progress.frame}` : 'Початкове завантаження…' : 'Сканування зупинено'} · {rows.length} ситуацій {progress && `· ${new Date(progress.at).toLocaleTimeString('uk-UA')}`}<span>Оцінка — евристика, не ймовірність.</span></div>
     {error && <p className="scanner-error" role="status">Остання помилка: {error}</p>}
     {storageError && <p role="status">Налаштування не збережені: сховище браузера недоступне.</p>}
