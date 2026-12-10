@@ -12,9 +12,11 @@ import { LevelInsights } from './LevelInsights'
 import { DrawingTools } from './DrawingTools'
 import type { DrawingChart } from './DrawingTools'
 import { formatPrice } from './prices'
-import { Maximize, Minimize } from 'lucide-react'
+import { Maximize, Minimize, Settings2 } from 'lucide-react'
+import { useSavedState } from './useSavedState'
+import { defaultTimeframes, decodeTimeframes } from './timeframes'
 
-const frames = ['1m', '5m', '15m', '1H', '4H', '1D', '1W']
+const frames = defaultTimeframes
 
 export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbol: string, price: number) => void }) {
   const container = useRef<HTMLDivElement>(null)
@@ -73,7 +75,29 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     }
   }
   const [drawingApi, setDrawingApi] = useState<(DrawingChart & { identity: string }) | null>(null)
-  const [frame, setFrame] = useState('5m')
+  const [visibleFrames, setVisibleFrames, timeframeStorageError] = useSavedState('vanta-timeframes-v1', defaultTimeframes, decodeTimeframes)
+  const [frame, setFrame] = useState(() => visibleFrames.includes('5m') ? '5m' : visibleFrames[0])
+  const [editingFrames, setEditingFrames] = useState(false)
+  const timeframeSettings = useRef<HTMLDivElement>(null)
+  const timeframeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!editingFrames) return
+    const closeOutside = (event: PointerEvent) => {
+      if (!timeframeSettings.current?.contains(event.target as Node) && !timeframeButton.current?.contains(event.target as Node)) setEditingFrames(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setEditingFrames(false); timeframeButton.current?.focus() }
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => { document.removeEventListener('pointerdown', closeOutside); document.removeEventListener('keydown', closeOnEscape) }
+  }, [editingFrames])
+  const toggleTimeframe = (value: string) => {
+    const next = visibleFrames.includes(value) ? visibleFrames.filter((item) => item !== value) : frames.filter((item) => item === value || visibleFrames.includes(item))
+    if (!next.length) return
+    setVisibleFrames(next)
+    if (!next.includes(frame)) setFrame(next[0])
+  }
   const alerts = useLevelAlerts()
   const alertMonitor = useRef(alerts.evaluate)
   useEffect(() => { alertMonitor.current = alerts.evaluate }, [alerts.evaluate])
@@ -297,11 +321,18 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
 
   return <div ref={shell} className={`local-chart-shell auto-chart-shell${isFullscreen ? ' chart-fullscreen' : ''}`}>
     <div className="chart-header">
-      <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{frames.map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Авто рівні</button></div>
+      <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{visibleFrames.map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button><button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Авто рівні</button></div>
       <button ref={fullscreenButton} className="chart-fullscreen-button" type="button" aria-label={isFullscreen ? 'Вийти з повного екрана' : 'На повний екран'} title={isFullscreen ? 'Вийти з повного екрана (Esc)' : 'На повний екран'} aria-pressed={isFullscreen} disabled={fullscreenPending} onClick={() => { void toggleFullscreen() }}>
         {isFullscreen ? <Minimize size={21} /> : <Maximize size={21} />}
       </button>
     </div>
+    {editingFrames && <div ref={timeframeSettings} id="timeframe-settings" className="timeframe-settings" role="group" aria-label="Видимі таймфрейми">
+      <strong>Кнопки таймфреймів</strong>
+      <div className="timeframe-options">{frames.map((value) => <label key={value}><input type="checkbox" checked={visibleFrames.includes(value)} disabled={visibleFrames.length === 1 && visibleFrames.includes(value)} onChange={() => toggleTimeframe(value)} />{value}</label>)}</div>
+      <p>Залиште щонайменше один таймфрейм.</p>
+      {timeframeStorageError && <p role="status">Не вдалося зберегти вибір у браузері.</p>}
+      <div className="timeframe-actions"><button type="button" onClick={() => setVisibleFrames(defaultTimeframes)}>Відновити всі</button><button type="button" onClick={() => { setEditingFrames(false); timeframeButton.current?.focus() }}>Готово</button></div>
+    </div>}
     <div className="local-chart" ref={container} />
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
     <div className="alert-tray"><button onClick={() => setShowAlerts(!showAlerts)} aria-expanded={showAlerts}>Алерти · {alerts.events.length}</button>
