@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Filter, Search, Star } from 'lucide-react'
+import { Search, Star } from 'lucide-react'
 import { AutoChart } from './AutoChart'
 import { formatPrice } from './prices'
 import './App.css'
@@ -88,7 +88,7 @@ function App() {
         <aside className="sidebar">
           <div className="side-title"><h1>Futures</h1></div>
           <div className="search-box"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search symbol..." /><kbd>/</kbd></div>
-          <div className="filters"><span>ALL {marketData.length}</span><button><Filter size={13} /> Filters</button></div>
+          <div className="filters"><span>Всі {marketData.length}</span></div>
           {favoritesStorageError && <p role="status">Не вдалося зберегти обране: сховище браузера недоступне.</p>}
           <div className="market-list">
             {filteredMarkets.map((market) => <button key={market.symbol} className={`market-row ${selected === market.symbol ? 'selected' : ''}`} onClick={() => setSelected(market.symbol)}><span className={`coin-icon coin-${market.symbol.slice(0, 3)}`}>{market.symbol.slice(0, 1)}</span><span className="market-name"><strong>{market.symbol}</strong><small>{market.name}</small></span><span className="market-data"><strong key={market.pulse} className={`price-${market.direction ?? 'up'}`}>{market.price}</strong><small className={market.change >= 0 ? 'positive' : 'negative'}>{market.change >= 0 ? '+' : ''}{market.change.toFixed(2)}%</small></span><span className={`favorite-button ${market.favorite ? 'is-favorite' : ''}`} role="button" aria-label={`${market.favorite ? 'Remove' : 'Add'} ${market.symbol} ${market.favorite ? 'from' : 'to'} favorites`} onClick={(event) => { event.stopPropagation(); toggleFavorite(market.symbol) }}><Star size={12} fill={market.favorite ? 'currentColor' : 'none'} /></span></button>)}
