@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Crosshair, TrendingUp, Minus, Square, Pencil, Undo2, Trash2, Eye, EyeOff } from 'lucide-react'
+import { Crosshair, TrendingUp, Minus, ArrowRight, Square, Pencil, Undo2, Trash2, Eye, EyeOff } from 'lucide-react'
 import type { IChartApi, ISeriesApi, Logical, UTCTimestamp } from 'lightweight-charts'
 
 import { useSavedState } from './useSavedState'
@@ -13,6 +13,7 @@ const tools = [
   { id: 'cursor', label: 'Курсор / вибір', icon: Crosshair },
   { id: 'trend', label: 'Трендова лінія', icon: TrendingUp },
   { id: 'horizontal', label: 'Горизонтальний рівень', icon: Minus },
+  { id: 'ray', label: 'Промінь вправо', icon: ArrowRight },
   { id: 'rectangle', label: 'Прямокутник', icon: Square },
   { id: 'brush', label: 'Пензель', icon: Pencil },
 ] as const
@@ -87,6 +88,7 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
         const last = points[points.length - 1]!
         const path = new Path2D()
         if (shape.tool === 'horizontal') { path.moveTo(0, first.y); path.lineTo(w, first.y) }
+        else if (shape.tool === 'ray') { if (first.x <= w) { path.moveTo(Math.max(0, first.x), first.y); path.lineTo(w, first.y) } }
         else if (shape.tool === 'rectangle') path.rect(first.x, first.y, last.x - first.x, last.y - first.y)
         else { path.moveTo(first.x, first.y); points.slice(1).forEach((p) => path.lineTo(p!.x, p!.y)) }
         ctx.strokeStyle = shape.color; ctx.lineWidth = shape.width; ctx.setLineDash([])
@@ -124,7 +126,7 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
   }
   const finish = () => {
     const shape = draft.current
-    if (shape && (shape.tool === 'horizontal' || shape.points.length > 1)) {
+    if (shape && (shape.tool === 'horizontal' || shape.tool === 'ray' || shape.points.length > 1)) {
       setShapes((all) => [...all, shape]); setSelected(shape.id)
     }
     draft.current = null
@@ -140,7 +142,7 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
       <button title={hidden ? 'Показати малюнки' : 'Сховати малюнки'} aria-label="Видимість малюнків" aria-pressed={hidden} onClick={() => { setHidden((value) => !value); setTool('cursor'); draft.current = null }}>{hidden ? <EyeOff size={20} /> : <Eye size={20} />}</button>
       <button title="Видалити вибраний малюнок" aria-label="Видалити вибраний малюнок" disabled={!shapes.some((s) => s.id === selected)} onClick={() => { setShapes((all) => all.filter((s) => s.id !== selected)); setSelected(null) }}><Trash2 size={20} /></button>
     </aside>
-    {(tool !== 'cursor' || storageError) && <div className="drawing-hint">{storageError ? 'Сховище недоступне — малюнки не збережено' : tool === 'horizontal' ? 'Натисни на графіку · Esc — курсор' : 'Затисни й потягни для малювання · Esc — курсор'}</div>}
+    {(tool !== 'cursor' || storageError) && <div className="drawing-hint">{storageError ? 'Сховище недоступне — малюнки не збережено' : (tool === 'horizontal' || tool === 'ray') ? 'Натисни на графіку · Esc — курсор' : 'Затисни й потягни для малювання · Esc — курсор'}</div>}
     <canvas ref={canvas} className="manual-drawing-canvas" style={{ pointerEvents: tool === 'cursor' ? 'none' : 'auto' }} onPointerDown={(event) => {
       if (event.button !== 0 || tool === 'cursor') return
       const point = pointFromEvent(event)
@@ -149,7 +151,7 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
       draft.current = { id: crypto.randomUUID(), tool, points: [point], color, width }
     }} onPointerMove={(event) => {
       const shape = draft.current
-      if (!shape || shape.tool === 'horizontal') return
+      if (!shape || shape.tool === 'horizontal' || shape.tool === 'ray') return
       const point = pointFromEvent(event)
       if (point) shape.points = shape.tool === 'brush' ? [...shape.points, point] : [shape.points[0], point]
     }} onPointerUp={finish} onPointerCancel={() => { draft.current = null }} />
