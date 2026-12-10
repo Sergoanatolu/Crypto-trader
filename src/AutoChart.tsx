@@ -15,7 +15,6 @@ import { formatPrice } from './prices'
 import { Maximize, Minimize } from 'lucide-react'
 
 const frames = ['1m', '5m', '15m', '1H', '4H', '1D', '1W']
-const volumeFormatter = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 8 })
 
 export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbol: string, price: number) => void }) {
   const container = useRef<HTMLDivElement>(null)
@@ -82,11 +81,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
   const [day, setDay] = useState(kyivDay)
   const [retry, setRetry] = useState(0)
   const [showLevels, setShowLevels] = useState(true)
-  const [status, setStatus] = useState('Завантаження…')
   const [error, setError] = useState(false)
-  const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'end' | 'error'>('loading')
-  const loadOlderRef = useRef<() => void>(() => {})
-  const [hoveredVolume, setHoveredVolume] = useState<number | null>(null)
   const [insights, setInsights] = useState<{ identity: string; items: LevelAnalysis[]; unavailableFrames: string[]; updatedAt: number | null } | null>(null)
   const [selectedLevel, setSelectedLevel] = useState<{ identity: string; time: number; kind: Level['kind']; sourceFrame?: string } | null>(null)
   const lines = useRef<ISeriesApi<'Line'>[]>([])
@@ -119,7 +114,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     let socket: WebSocket | undefined
     let reconnect: ReturnType<typeof setTimeout> | undefined
     let lastTime = 0
-    let readyStatus = ''
     let analysisBars: Bar[] = []
     let analysisLevels: Level[] = []
     let otherFrames: FrameLevels[] = []
@@ -130,7 +124,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     let loadingOlder = false
     let historyReady = false
     let historyEnded = false
-    setHistoryStatus('loading')
     const identity = `${symbol}-${frame}-${day}-${retry}`
     const rebuildLevels = () => {
       lines.current.forEach((line) => chart.removeSeries(line))
@@ -147,9 +140,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
       setInsights({ identity, items: liveItems, unavailableFrames, updatedAt: analysisBars.length ? analysisBars[analysisBars.length - 1].time + duration : null })
       if (livePrice > 0) alertMonitor.current(symbol, frame, liveItems, livePrice)
     }
-    const volumesByTime = new Map<number, number>()
-    let hoveredTime: number | null = null
-    setHoveredVolume(null)
     setSelectedLevel(null)
     const chart = createChart(container.current, {
       autoSize: true,
@@ -161,14 +151,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
       crosshair: { mode: 0 },
     })
     const candles = chart.addSeries(CandlestickSeries, { upColor: '#66c49b', downColor: '#dc7e79', borderVisible: false, wickUpColor: '#66c49b', wickDownColor: '#dc7e79' })
-    const handleCrosshairMove: Parameters<typeof chart.subscribeCrosshairMove>[0] = (event) => {
-      const point = event.point
-      hoveredTime = point && point.x >= 0 && point.y >= 0
-        && point.x < chart.paneSize().width && point.y < chart.paneSize().height
-        && event.seriesData.has(candles) && typeof event.time === 'number' ? event.time : null
-      setHoveredVolume(hoveredTime === null ? null : volumesByTime.get(hoveredTime) ?? null)
-    }
-    chart.subscribeCrosshairMove(handleCrosshairMove)
     const handleLevelClick: Parameters<typeof chart.subscribeClick>[0] = (event) => {
       const point = event.point
       if (!visible.current || !point || point.x < 0 || point.y < 0 || point.x >= chart.paneSize().width || point.y >= chart.paneSize().height) return
@@ -189,7 +171,6 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     const loadOlder = async () => {
       if (stopped || !historyReady || loadingOlder || historyEnded) return
       loadingOlder = true
-      setHistoryStatus('loading')
       try {
         const batch = await fetchBars(symbol, frame, controller.signal, firstChartTime * 1000 - 1)
         if (stopped) return
@@ -199,34 +180,33 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
           const range = chart.timeScale().getVisibleLogicalRange()
           const current = candles.data()
           candles.setData([...older.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })), ...current])
-          older.forEach((bar) => volumesByTime.set(bar.time, bar.volume))
           firstChartTime = older[0].time
           if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length })
         }
         historyEnded = batch.length < 1000 || older.length === 0
-        setHistoryStatus(historyEnded ? 'end' : 'ready')
       } catch {
-        if (!stopped) setHistoryStatus('error')
+        // Scrolling left again retries failed history requests.
       } finally {
         loadingOlder = false
       }
     }
-    loadOlderRef.current = () => { void loadOlder() }
+    const handleVisibleRange = () => {
+      const range = chart.timeScale().getVisibleLogicalRange()
+      if (range && range.from < 100) void loadOlder()
+    }
+    chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRange)
     const duration = frame === '1W' ? 604800 : frame === '1D' ? 86400 : frame.endsWith('H') ? Number.parseInt(frame) * 3600 : Number.parseInt(frame) * 60
     setDrawingApi({ chart, candles, duration, identity: `${symbol}-${frame}-${day}-${retry}` })
     lines.current = []
     const startSocket = () => {
       if (stopped) return
       socket = new WebSocket(`wss://fstream.binance.com/ws/${symbol.toLowerCase()}@kline_${frame.toLowerCase()}`)
-      socket.onopen = () => { if (!stopped) setStatus(readyStatus) }
       socket.onmessage = (event) => {
         if (stopped) return
         try {
           const { k } = JSON.parse(event.data)
           const bar: Bar = { time: Number(k.t) / 1000, open: Number(k.o), high: Number(k.h), low: Number(k.l), close: Number(k.c), volume: Number(k.v) }
           if (!Object.values(bar).every(Number.isFinite) || bar.time < lastTime) return
-          volumesByTime.set(bar.time, bar.volume)
-          if (hoveredTime === bar.time) setHoveredVolume(bar.volume)
           candles.update({ ...bar, time: bar.time as UTCTimestamp })
           onPrice(symbol, bar.close)
           livePrice = bar.close
@@ -247,13 +227,13 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
       socket.onclose = () => {
         if (stopped) return
         setInsights(null)
-        setStatus('З’єднання перервано. Відновлення…')
+
         reconnect = setTimeout(() => setRetry((value) => value + 1), 5000)
       }
     }
     const load = async () => {
       setError(false)
-      setStatus('Завантаження свічок і рівнів…')
+
       try {
         const cutoff = dayStart()
         let end = cutoff - 1
@@ -278,14 +258,12 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
         const minMove = 10 ** Math.floor(Math.log10(Math.max(all[all.length - 1].close * 0.00001, 1e-8)))
         const priceFormat = { type: 'price' as const, precision: Math.max(0, -Math.round(Math.log10(minMove))), minMove }
         candles.applyOptions({ priceFormat })
-        all.forEach((bar) => volumesByTime.set(bar.time, bar.volume))
         candles.setData(all.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })))
         onPrice(symbol, all[all.length - 1].close)
         livePrice = all[all.length - 1].close
         lastTime = all[all.length - 1].time
         firstChartTime = all[0].time
         historyReady = true
-        setHistoryStatus(historyEnded ? 'end' : 'ready')
         analysisBars = all.filter((bar) => (bar.time + duration) * 1000 <= Date.now())
         rebuildLevels()
         const frameDurations = [{ frame: '1H', seconds: 3600 }, { frame: '4H', seconds: 14400 }, { frame: '1D', seconds: 86400 }].filter((entry) => entry.seconds > duration)
@@ -302,15 +280,14 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
         })
         const count = Math.min(all.length, frame === '5m' ? 2200 : 500)
         chart.timeScale().setVisibleLogicalRange({ from: all.length - count, to: all.length + 12 })
-        readyStatus = `${day} · Київ`
-        setStatus(readyStatus)
+
         startSocket()
       } catch {
-        if (!stopped) { setError(true); setStatus('Не вдалося завантажити дані Binance.') }
+        if (!stopped) setError(true)
       }
     }
     void load()
-    return () => { stopped = true; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeCrosshairMove(handleCrosshairMove); chart.unsubscribeClick(handleLevelClick); chart.remove() }
+    return () => { stopped = true; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
   }, [symbol, frame, day, retry, onPrice])
 
   const identity = `${symbol}-${frame}-${day}-${retry}`
@@ -325,14 +302,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
         {isFullscreen ? <Minimize size={21} /> : <Maximize size={21} />}
       </button>
     </div>
-    <div className="levels-status" role="status"><span className="candle-volume">Обсяг: {hoveredVolume === null ? '—' : `${volumeFormatter.format(hoveredVolume)} ${symbol.replace(/USDT$/, '')}`}</span><span title="До двох виразних вершин і двох низів. Лінії від тіней свічок вправо; пробиті межі приховано.">Межі руху: {showLevels ? boundaryItems.length : 0}</span><span>{status}</span>{error && <button onClick={() => setRetry((value) => value + 1)}>Повторити</button>}</div>
     <div className="local-chart" ref={container} />
-    <div className="local-chart-tools">
-      <button disabled={historyStatus === 'loading' || historyStatus === 'end' || error} onClick={() => loadOlderRef.current()}>
-        {historyStatus === 'loading' ? 'Завантаження історії…' : historyStatus === 'end' ? 'Уся доступна історія завантажена' : historyStatus === 'error' ? 'Повторити завантаження історії' : 'Ще 1 000 свічок'}
-      </button>
-      <span role="status">{historyStatus === 'error' ? 'Не вдалося завантажити давніші свічки.' : 'Давніші свічки — ліворуч на графіку'}</span>
-    </div>
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
     <div className="alert-tray"><button onClick={() => setShowAlerts(!showAlerts)} aria-expanded={showAlerts}>Алерти · {alerts.events.length}</button>
       {showAlerts && <div className="alert-feed"><p>Стеження лише за відкритою монетою та таймфреймом, поки сайт відкритий. Нові події після ввімкнення стеження.</p><button onClick={alerts.clear}>Очистити події</button>{!alerts.events.length && <p>Подій поки немає. Клікніть рівень → «Стежити».</p>}{alerts.events.map((event) => <p key={event.id}>{event.text}</p>)}</div>}
