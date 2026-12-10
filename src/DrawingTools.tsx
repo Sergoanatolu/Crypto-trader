@@ -5,10 +5,10 @@ import type { IChartApi, ISeriesApi, Logical, UTCTimestamp } from 'lightweight-c
 import { useSavedState } from './useSavedState'
 import { decodeShapes } from './savedChartState'
 import type { Point, Shape } from './savedChartState'
-import type { Level } from './levels'
+import type { Bar, Level } from './levels'
 
 type Tool = 'cursor' | Shape['tool']
-export type DrawingChart = { chart: IChartApi; candles: ISeriesApi<'Candlestick'>; duration: number }
+export type DrawingChart = { chart: IChartApi; candles: ISeriesApi<'Candlestick'>; duration: number; bars: () => Bar[] }
 const tools = [
   { id: 'cursor', label: 'Курсор / вибір', icon: Crosshair },
   { id: 'trend', label: 'Трендова лінія', icon: TrendingUp },

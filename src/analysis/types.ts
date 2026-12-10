@@ -1,0 +1,20 @@
+import type { Bar } from '../levels.ts'
+export type Status = 'FORMING' | 'APPROACHING' | 'COMPRESSION' | 'CONSOLIDATION' | 'READY' | 'BREAKOUT' | 'CONFIRMED' | 'RETEST' | 'FALSE_BREAKOUT' | 'INVALIDATED'
+export type Direction = 'LONG' | 'SHORT'
+export type Pivot = { index: number; time: number; confirmedAt: number; price: number; kind: 'high' | 'low'; atr: number }
+export type Zone = {
+  id: string; price: number; low: number; high: number; kind: 'high' | 'low'; originalKind: 'high' | 'low';
+  createdAt: number; anchorTime: number; lastTouch: number; touches: number; reactions: number;
+  volumeRatio: number; score: number; status: Status; roleReversed: boolean;
+  breakTime: number | null; confirmedAt: number | null; distancePct: number; distanceATR: number; frame: string;
+}
+export type Trend = { id: string; kind: 'high' | 'low'; from: number; to: number; startPrice: number; endPrice: number; slope: number; normalizedSlope: number; touches: number; violations: number; score: number }
+export type Pattern = { type: string; direction: Direction | null; start: number; end: number; upper: [number, number]; lower: [number, number]; score: number }
+export type Compression = { score: number; direction: Direction; start: number; end: number; low: number; high: number; duration: number; atrRatio: number; bbRatio: number; volumeRatio: number; approachATR: number; reasons: string[] }
+export type Consolidation = { low: number; high: number; start: number; end: number; bars: number; minutes: number; widthPct: number; widthATR: number; touchesHigh: number; touchesLow: number; position: number; score: number; status: Status }
+export type Factor = { name: string; value: number | null; weight: number; contribution: number }
+export type Setup = { id: string; symbol: string; frame: string; direction: Direction; formation: string; status: Status; level: Zone; levelScore: number; compressionScore: number; consolidationScore: number; breakoutScore: number; factors: Factor[]; rvol: number; volatilityPct: number; confirmed: boolean; signalTime: number; updatedAt: number; price: number; confluence: boolean | null }
+export type Report = { symbol: string; frame: string; asOf: number; atr: number; rvol: number; levels: Zone[]; trends: Trend[]; patterns: Pattern[]; compression: Compression | null; consolidation: Consolidation | null; setups: Setup[]; provisional: Setup[]; issues: string[]; bars: number }
+export type ScanMarket = { symbol: string; quoteVolume: number; change: number; price?: number }
+export type ScanRow = Setup & { quoteVolume: number; change: number; checkedAt: number; livePrice?: number }
+export type AnalysisInput = { symbol: string; frame: string; bars: Bar[]; now?: number; higherBars?: Bar[]; higherFrame?: string }

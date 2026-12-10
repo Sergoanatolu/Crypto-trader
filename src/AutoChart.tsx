@@ -1,3 +1,4 @@
+import { TechnicalOverlay } from './TechnicalOverlay'
 import { fetchBars } from './marketBars'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
 import { findStructureLevels } from './structureLevels'
@@ -18,7 +19,7 @@ import { defaultTimeframes, decodeTimeframes } from './timeframes'
 
 const frames = defaultTimeframes
 
-export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbol: string, price: number) => void }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -76,7 +77,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
   }
   const [drawingApi, setDrawingApi] = useState<(DrawingChart & { identity: string }) | null>(null)
   const [visibleFrames, setVisibleFrames, timeframeStorageError] = useSavedState('vanta-timeframes-v1', defaultTimeframes, decodeTimeframes)
-  const [frame, setFrame] = useState(() => visibleFrames.includes('5m') ? '5m' : visibleFrames[0])
+  const [frame, setFrame] = useState(() => initialFrame ?? (visibleFrames.includes('5m') ? '5m' : visibleFrames[0]))
   const [editingFrames, setEditingFrames] = useState(false)
   const timeframeSettings = useRef<HTMLDivElement>(null)
   const timeframeButton = useRef<HTMLButtonElement>(null)
@@ -103,12 +104,14 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
   useEffect(() => { alertMonitor.current = alerts.evaluate }, [alerts.evaluate])
   const [day, setDay] = useState(kyivDay)
   const [retry, setRetry] = useState(0)
-  const [showLevels, setShowLevels] = useState(true)
+  const [showLevels, setShowLevels] = useState(false)
   const [error, setError] = useState(false)
   const [insights, setInsights] = useState<{ identity: string; items: LevelAnalysis[]; unavailableFrames: string[]; updatedAt: number | null } | null>(null)
   const [selectedLevel, setSelectedLevel] = useState<{ identity: string; time: number; kind: Level['kind']; sourceFrame?: string } | null>(null)
   const lines = useRef<ISeriesApi<'Line'>[]>([])
   const visible = useRef(showLevels)
+  const rebuildCurrent = useRef<() => void>(() => {})
+  const reconnectAttempt = useRef(0)
 
   useEffect(() => {
     const check = () => setDay(kyivDay())
@@ -120,8 +123,9 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
 
   useEffect(() => {
     visible.current = showLevels
+    rebuildCurrent.current()
     lines.current.forEach((line) => line.applyOptions({ visible: showLevels }))
-  }, [showLevels, insights])
+  }, [showLevels])
 
   useEffect(() => {
     if (!selectedLevel) return
@@ -150,6 +154,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     const identity = `${symbol}-${frame}-${day}-${retry}`
     const rebuildLevels = () => {
       lines.current.forEach((line) => chart.removeSeries(line))
+      if (!visible.current) { lines.current = []; analysisLevels = []; return }
       analysisLevels = findStructureLevels(analysisBars.slice(frame === '5m' ? -2200 : -500))
       lines.current = analysisLevels.map((level) => {
         const line = chart.addSeries(LineSeries, { color: '#22c9e6', lineWidth: 2, pointMarkersVisible: false, crosshairMarkerVisible: false, priceLineVisible: false, lastValueVisible: true, visible: visible.current, priceFormat: candles.options().priceFormat, autoscaleInfoProvider: () => null })
@@ -163,6 +168,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
       setInsights({ identity, items: liveItems, unavailableFrames, updatedAt: analysisBars.length ? analysisBars[analysisBars.length - 1].time + duration : null })
       if (livePrice > 0) alertMonitor.current(symbol, frame, liveItems, livePrice)
     }
+    rebuildCurrent.current = () => { rebuildLevels(); refreshInsights() }
     setSelectedLevel(null)
     const chart = createChart(container.current, {
       autoSize: true,
@@ -219,11 +225,12 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRange)
     const duration = frame === '1W' ? 604800 : frame === '1D' ? 86400 : frame.endsWith('H') ? Number.parseInt(frame) * 3600 : Number.parseInt(frame) * 60
-    setDrawingApi({ chart, candles, duration, identity: `${symbol}-${frame}-${day}-${retry}` })
+    setDrawingApi({ chart, candles, duration, bars: () => analysisBars, identity: `${symbol}-${frame}-${day}-${retry}` })
     lines.current = []
     const startSocket = () => {
       if (stopped) return
-      socket = new WebSocket(`wss://fstream.binance.com/ws/${symbol.toLowerCase()}@kline_${frame.toLowerCase()}`)
+      socket = new WebSocket(`wss://fstream.binance.com/market/ws/${symbol.toLowerCase()}@kline_${frame.toLowerCase()}`)
+      socket.onopen = () => { reconnectAttempt.current = 0 }
       socket.onmessage = (event) => {
         if (stopped) return
         try {
@@ -234,7 +241,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
           onPrice(symbol, bar.close)
           livePrice = bar.close
           if (k.x === true) {
-            analysisBars = [...analysisBars.filter((existing) => existing.time !== bar.time), bar].sort((a, b) => a.time - b.time)
+            analysisBars = [...analysisBars.filter((existing) => existing.time !== bar.time), bar].sort((a, b) => a.time - b.time).slice(-6000)
             rebuildLevels()
             refreshInsights()
           }
@@ -251,7 +258,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
         if (stopped) return
         setInsights(null)
 
-        reconnect = setTimeout(() => setRetry((value) => value + 1), 5000)
+        reconnect = setTimeout(() => setRetry((value) => value + 1), Math.min(60000, 1000 * 2 ** Math.min(6, reconnectAttempt.current++)))
       }
     }
     const load = async () => {
@@ -310,7 +317,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
       }
     }
     void load()
-    return () => { stopped = true; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
+    return () => { stopped = true; rebuildCurrent.current = () => {}; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
   }, [symbol, frame, day, retry, onPrice])
 
   const identity = `${symbol}-${frame}-${day}-${retry}`
@@ -320,7 +327,7 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
 
   return <div ref={shell} className={`local-chart-shell auto-chart-shell${isFullscreen ? ' chart-fullscreen' : ''}`}>
     <div className="chart-header">
-      <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{visibleFrames.map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button><button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Авто рівні</button></div>
+      <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{[...new Set([...visibleFrames, frame])].map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button><button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Межі руху</button></div>
       <button ref={fullscreenButton} className="chart-fullscreen-button" type="button" aria-label={isFullscreen ? 'Вийти з повного екрана' : 'На повний екран'} title={isFullscreen ? 'Вийти з повного екрана (Esc)' : 'На повний екран'} aria-pressed={isFullscreen} disabled={fullscreenPending} onClick={() => { void toggleFullscreen() }}>
         {isFullscreen ? <Minimize size={21} /> : <Maximize size={21} />}
       </button>
@@ -333,7 +340,9 @@ export function AutoChart({ symbol, onPrice }: { symbol: string; onPrice: (symbo
       <div className="timeframe-actions"><button type="button" onClick={() => setVisibleFrames(defaultTimeframes)}>Відновити всі</button><button type="button" onClick={() => { setEditingFrames(false); timeframeButton.current?.focus() }}>Готово</button></div>
     </div>}
     <div className="local-chart" ref={container} />
+    {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
-    {drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={drawingApi.identity} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
+    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusId={focusId} />}
+    {drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>
 }
