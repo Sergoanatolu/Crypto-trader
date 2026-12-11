@@ -73,8 +73,8 @@ function App() {
     price: Number(m.price.replace(/,/g, '')), observedAt: m.pulse, tickSize: m.tickSize,
   })), [marketData])
   return <main className="app-shell terminal-host hunter-host">
-    <nav className="terminal-nav" aria-label="Breakout Hunter">
-      <strong className="hunter-brand">BREAKOUT HUNTER</strong>
+    <nav className="terminal-nav" aria-label="Crypto Trader">
+      <strong className="hunter-brand">Crypto Trader</strong>
       {tabs.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       {tab !== 'Scanner' && <select aria-label="Symbol" value={selected} onChange={(e) => { setSelected(e.target.value); setChartSetup(null) }}>
         {[...new Set([selected, ...marketData.map((market) => market.symbol)])].map((symbol) => <option key={symbol}>{symbol}</option>)}
