@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, qualifies, type HunterMode } from './analysis/hunter'
-import { analysisConfig, scanFrames } from './analysis/config'
+import { scanFrames } from './analysis/config'
 import { appendRecords, readRecords, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import type { SignalOutcome } from './analysis/outcomes'
 import { topSetups } from './analysis/runtime'
@@ -57,8 +57,7 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   const [policy, setPolicy, storageError] = useSavedState(hunterPolicyKey, hunterDefaults, decodeHunter)
   const [draft, setDraft] = useState(policy)
   const [legacy] = useSavedState('vanta-scanner-v2', decodeScannerSettings(null), decodeScannerSettings)
-  const [geometry, setGeometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
-  const [geometryDraft, setGeometryDraft] = useState(geometry)
+  const [geometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
   const [watch, setWatch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v4', alertDefaults, decodeAlerts)
   const [mode, setMode] = useState<HunterMode>('READY')
@@ -168,7 +167,6 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   const updateFrame = (key: 'frames' | 'higherFrames', frame: string) => setDraft((previous) => ({
     ...previous, [key]: previous[key].includes(frame) ? previous[key].filter((item) => item !== frame) : [...previous[key], frame],
   }))
-  const geometryFields = ['zoneATR', 'pivotRadius', 'independentBars', 'touchDepartureATR', 'reactionATR', 'trendToleranceATR', 'maxTrendViolations', 'maxAge', 'compressionWindow', 'consolidationWindow', 'maxRangeATR'] as const
 
   return <section className="hunter-workspace" hidden={!visible} aria-label="Сканер пробоїв">
     <header className="hunter-bar">
@@ -182,17 +180,16 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
       <button aria-expanded={configuring} onClick={() => setConfiguring((value) => !value)}>Налаштування</button>
       <span className="hunter-feed">{connection} · {progress?.coveredPairs ?? 0}/{markets.length} пар</span>
     </header>
-    <div className="scanner-progress" role="status">
+    <div className="scanner-progress" role="status" data-processing-lag={progress?.processingLagMs}
+      data-lag-p50={progress?.lagP50} data-lag-p95={progress?.lagP95} data-queue={progress?.queue}
+      data-closed-updates={progress?.closedUpdates} data-context-ready={progress?.contextReady}
+      data-watch-count={progress?.watchCount} data-hot-count={progress?.hotCount}
+      data-ws-connected={progress?.streamConnected} data-ws-total={progress?.streamTotal}
+      data-rest-requests={progress?.requests} data-hot-lag-p95={progress?.hotLagP95} data-bootstrap-ms={progress?.bootstrapMs ?? undefined}>
       {running ? cooldown > now ? `Binance · пауза до ${new Date(cooldown).toLocaleTimeString('uk-UA')}`
         : progress ? `${progress.completed}/${progress.total} · помилок ${progress.failed}` : 'Завантаження закритих свічок…' : 'Сканування зупинено'}
       {marketError || error || storageError ? ` · ${marketError || error || 'Налаштування не збережено'}` : ''}
     </div>
-    {progress && <div className="scanner-diagnostics" data-processing-lag={progress.processingLagMs}
-      data-lag-p95={progress.lagP95} data-queue={progress.queue} data-closed-updates={progress.closedUpdates} data-context-ready={progress.contextReady}>
-      Watchlist {progress.watchCount} · Hot Zone {progress.hotCount} · WS {progress.streamConnected}/{progress.streamTotal}
-      {' · '}REST {progress.requests} · p50/p95 {progress.lagP50 ?? 'N/A'}/{progress.lagP95 ?? 'N/A'} мс · Hot p95 {progress.hotLagP95 ?? 'N/A'} мс
-      {' · '}Старт {progress.bootstrapMs == null ? 'N/A' : `${(progress.bootstrapMs / 1000).toFixed(1)} с`}
-    </div>}
     {configuring && <div className="hunter-settings">
       <div className="scanner-filter-grid">
         {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => <label key={key}>{labels[key]}
@@ -207,10 +204,6 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
         {scanFrames.map((frame) => <label key={frame}><input type="checkbox" checked={current(key, frame)}
           disabled={current(key, frame) && draft[key].length === 1} onChange={() => updateFrame(key, frame)} />{frame}</label>)}
       </fieldset>)}
-      <details><summary>Геометрія та дотики</summary><div className="scanner-filter-grid">
-        {geometryFields.map((key) => <label key={key}>{key}<input type="number" min=".01" step="any" value={geometryDraft[key]}
-          onChange={(e) => { const value = e.target.valueAsNumber; if (value > 0) setGeometryDraft((previous) => ({ ...previous, [key]: value })) }} /></label>)}
-      </div></details>
       <details><summary>Сповіщення</summary>
         <label><input type="checkbox" checked={alertPolicy.enabled} onChange={(e) => setAlertPolicy({ ...alertPolicy, enabled: e.target.checked })} />Усі відповідні ситуації</label>
         <label><input type="checkbox" checked={alertPolicy.sound} onChange={(e) => {
@@ -225,8 +218,8 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
         {alertStages.map((stage) => <label key={stage}><input type="checkbox" checked={alertPolicy.stages.includes(stage)}
           onChange={(e) => setAlertPolicy({ ...alertPolicy, stages: e.target.checked ? [...alertPolicy.stages, stage] : alertPolicy.stages.filter((value) => value !== stage) })} />{stage}</label>)}
       </details>
-      <button onClick={() => { setPolicy(decodeHunter(draft)); setGeometry(decodeScannerSettings({ config: geometryDraft }).config); setConfiguring(false) }}>Зберегти профіль</button>
-      <button onClick={() => { setDraft(hunterDefaults); setGeometryDraft(analysisConfig) }}>Початкові значення</button>
+      <button onClick={() => { setPolicy(decodeHunter(draft)); setConfiguring(false) }}>Зберегти профіль</button>
+      <button onClick={() => setDraft(hunterDefaults)}>Початкові значення</button>
     </div>}
     <div className="hunter-grid">
       <aside className="hunter-list">

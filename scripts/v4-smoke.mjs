@@ -19,7 +19,7 @@ try {
   await expect(page.locator('.scanner-progress')).toContainText(`${count}/${count}`, { timeout: 180000 })
   evidence.baseCycleMs = Date.now() - start
   evidence.status = await page.locator('.scanner-progress').innerText()
-  evidence.diagnostics = await page.locator('.scanner-diagnostics').innerText()
+  evidence.diagnostics = await page.locator('.scanner-progress').evaluate((node) => ({ ...node.dataset }))
   evidence.modes = await page.locator('.hunter-modes').innerText()
   console.log(JSON.stringify({ pairs: count, baseCycleMs: evidence.baseCycleMs, diagnostics: evidence.diagnostics }))
   await page.getByRole('button', { name: /^Біля рівня/ }).click()

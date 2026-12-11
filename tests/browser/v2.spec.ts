@@ -26,12 +26,12 @@ test('closed kline updates during cold bootstrap without waiting for the whole m
   await provider(context, { count: 600 })
   await context.addInitScript((config) => localStorage.setItem('vanta-scanner-v2', JSON.stringify({ config })), { ...analysisConfig, requestSpacingMs: 1 })
   await page.goto('./'); await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
-  await expect(page.locator('.scanner-diagnostics')).toBeVisible()
+  await expect(page.locator('.scanner-progress')).toHaveAttribute('data-processing-lag', /\d+/)
   const activeWorker = await (async () => { for (const worker of page.workers()) if (await worker.evaluate(() => Boolean((globalThis as unknown as { __testSockets?: unknown[] }).__testSockets?.length))) return worker; throw new Error('Scanner worker socket missing') })()
   const time = (Math.floor(Date.now() / 300000) - 1) * 300000
   await activeWorker.evaluate((message) => { const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: {data: string}) => void }[] }).__testSockets; sockets.find((s) => s.url.includes('btcusdt@kline_5m'))!.onmessage({ data: JSON.stringify(message) }) }, { data: { s: 'BTCUSDT', k: { i: '5m', t: time, o: '47300', h: '47500', l: '47200', c: '47450', v: '8000', V: '5000', x: true } } })
-  await expect.poll(async () => Number(await page.locator('.scanner-diagnostics').getAttribute('data-processing-lag'))).toBeGreaterThan(0)
-  expect(Number(await page.locator('.scanner-diagnostics').getAttribute('data-processing-lag'))).toBeLessThan(2000)
+  await expect.poll(async () => Number(await page.locator('.scanner-progress').getAttribute('data-processing-lag'))).toBeGreaterThan(0)
+  expect(Number(await page.locator('.scanner-progress').getAttribute('data-processing-lag'))).toBeLessThan(2000)
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
 })
 test('signal archive survives reload with the journal out of navigation', async ({ context, page }) => {
