@@ -29,7 +29,7 @@ test('profile fixed 600 pairs by two timeframes', async ({ page, context }) => {
   })
   page.on('pageerror', (e) => errors.push(e.message))
   const cdp = await context.newCDPSession(page); await cdp.send('Performance.enable')
-  const start = Date.now(); await page.goto('./'); await page.getByRole('button', { name: /^NEAR LEVEL/ }).click()
+  const start = Date.now(); await page.goto('./'); await page.getByRole('button', { name: /^Біля рівня/ }).click()
   await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
   await expect(page.locator('.hunter-feed')).not.toContainText('0/600', { timeout: 30000 }); firstAt = Date.now() - start
   const before = await cdp.send('Performance.getMetrics')

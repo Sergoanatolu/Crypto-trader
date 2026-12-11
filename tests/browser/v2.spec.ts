@@ -82,7 +82,7 @@ test('a live price crossing reaches BREAKOUT before the global cycle finishes', 
   await provider(context, { count: 600 })
   await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({ distancePct: 2, minNearQuality: 20 })))
   await page.goto('./')
-  await page.getByRole('button', { name: /^NEAR LEVEL/ }).click()
+  await page.getByRole('button', { name: /^Біля рівня/ }).click()
   await page.locator('.hunter-bar > button').first().click()
   const row = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').first()
   await expect(row).toBeVisible({ timeout: 20000 })
@@ -104,7 +104,7 @@ test('a live price crossing reaches BREAKOUT before the global cycle finishes', 
       e: 'aggTrade', s: 'BTCUSDT', T: now + offset, p: String(edge + sign * multiplier * edge * 0.002),
     } }) })
   }, { edge, sign })
-  await page.getByRole('button', { name: /^BREAKOUT/ }).click()
+  await page.getByRole('button', { name: /^Пробої/ }).click()
   await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Попередній' }).first()).toBeVisible()
   await expect(page.locator('.scanner-progress')).not.toContainText('600/600')
   await scanner.evaluate(() => {

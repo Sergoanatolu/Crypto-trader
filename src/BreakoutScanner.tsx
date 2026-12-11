@@ -33,6 +33,12 @@ function decodeAlerts(value: unknown) {
 }
 const stageScore = (row: ScanRow) => row.status === 'BREAKOUT' || row.status === 'CONFIRMED' || row.status === 'RETEST'
   ? row.confirmationScore : row.setupScore
+const modeLabels: Record<HunterMode, string> = {
+  'NEAR LEVEL': 'Біля рівня',
+  READY: 'Готові',
+  BREAKOUT: 'Пробої',
+  RETEST: 'Ретести',
+}
 const labels = {
   minVolume: 'Обсяг за 24 год, USDT', minTouches: 'Незалежні дотики', distancePct: 'Макс. відстань, %',
   levelScore: 'Якість рівня для READY', compression: 'Підтиснення для горизонтальних і похилих',
@@ -164,7 +170,7 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   return <section className="hunter-workspace" hidden={!visible} aria-label="Сканер пробоїв">
     <header className="hunter-bar">
       <div className="hunter-modes" role="group" aria-label="Стадія">
-        {hunterModes.map((item) => <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setScroll(0) }}>{item} <b>{groups[item].length}</b></button>)}
+        {hunterModes.map((item) => <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setScroll(0) }}>{modeLabels[item]} <b>{groups[item].length}</b></button>)}
       </div>
       <label>Напрямок <select value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
         <option value="ALL">Усі</option><option>LONG</option><option>SHORT</option>

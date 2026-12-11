@@ -22,7 +22,7 @@ try {
   evidence.diagnostics = await page.locator('.scanner-diagnostics').innerText()
   evidence.modes = await page.locator('.hunter-modes').innerText()
   console.log(JSON.stringify({ pairs: count, baseCycleMs: evidence.baseCycleMs, diagnostics: evidence.diagnostics }))
-  await page.getByRole('button', { name: /^NEAR LEVEL/ }).click()
+  await page.getByRole('button', { name: /^Біля рівня/ }).click()
   const selection = page.locator('button.scanner-table-row').first()
   if (await selection.count()) {
     await selection.click()
