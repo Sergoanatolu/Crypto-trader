@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, qualifies, type HunterMode } from './analysis/hunter'
 import { scanFrames } from './analysis/config'
-import { appendRecords, readRecords, type SignalEvent, type SignalSnapshot } from './analysis/journal'
+import { appendRecords, readRecords, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
+import { decodeRadar, isWarning, radarDefaults } from './analysis/preBreakout'
+import { summarizeRadar } from './analysis/radarJournal'
 import type { SignalOutcome } from './analysis/outcomes'
 import { topSetups } from './analysis/runtime'
 import { decodeScannerSettings } from './analysis/scannerSettings'
@@ -17,32 +19,42 @@ type Progress = {
   bootstrapMs: number | null; lagP50?: number; lagP95?: number; hotLagP95?: number
   processingLagMs: number; requests: number; queue: number; closedUpdates: number; contextReady: boolean
   streamConnected: number; streamTotal: number; watchCount: number; hotCount: number
+  at: number; staleModels: number
+  radarTiming?: { transport: (number | null)[]; processing: (number | null)[]; count: number; skew: number }
 }
 type Result = {
   type: 'result'; symbol: string; frame: string; rows: ScanRow[]; alerts: ScanRow[]
-  records: { snapshots: SignalSnapshot[]; events: SignalEvent[] }; outcomes: SignalOutcome[]; issues?: string[]
+  records: { snapshots: SignalSnapshot[]; events: SignalEvent[] }; outcomes: SignalOutcome[]; radar?: RadarRecord[]; issues?: string[]
 }
 type WorkerMessage = Progress | Result | { type: 'error'; message: string } | { type: 'cooldown'; until: number }
-const alertStages: Status[] = ['APPROACHING', 'READY', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT']
-const alertDefaults = { stages: alertStages, direction: 'ALL' as 'ALL' | Direction, minimum: 0, sound: false, enabled: false }
+const alertStages: Status[] = ['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT']
+const alertDefaults = { stages: alertStages.slice(0, 2), direction: 'ALL' as 'ALL' | Direction, minimum: 0, sound: false, imminentSound: false, enabled: false }
 function decodeAlerts(value: unknown) {
   const saved = value && typeof value === 'object' ? value as Partial<typeof alertDefaults> : {}
-  return { stages: Array.isArray(saved.stages) ? alertStages.filter((stage) => saved.stages!.includes(stage)) : alertStages,
+  return { stages: Array.isArray(saved.stages) ? alertStages.filter((stage) => saved.stages!.includes(stage)) : alertDefaults.stages,
     direction: saved.direction === 'LONG' || saved.direction === 'SHORT' ? saved.direction : 'ALL' as const,
     minimum: typeof saved.minimum === 'number' && Number.isFinite(saved.minimum) ? Math.min(100, Math.max(0, saved.minimum)) : 0,
-    sound: saved.sound === true, enabled: saved.enabled === true }
+    sound: saved.sound === true, imminentSound: saved.imminentSound === true, enabled: saved.enabled === true }
 }
 const stageScore = (row: ScanRow) => row.status === 'BREAKOUT' || row.status === 'CONFIRMED' || row.status === 'RETEST'
   ? row.confirmationScore : row.setupScore
 const modeLabels: Record<HunterMode, string> = {
   'NEAR LEVEL': 'Біля рівня',
-  READY: 'Готові',
+  READY: 'Радар пробоїв',
   BREAKOUT: 'Пробої',
   RETEST: 'Ретести',
 }
+const statusLabels: Partial<Record<Status, string>> = {
+  WATCHING: 'Спостереження', APPROACHING: 'Наближення', PRE_BREAKOUT: 'Підготовка', IMMINENT: 'Впритул до межі',
+  LATE: 'Запізно', BREAKOUT: 'Перетин межі', CONFIRMED: 'Підтверджений пробій', RETEST: 'Ретест', FALSE_BREAKOUT: 'Хибний пробій',
+}
+const radarFactorLabels: Record<string, string> = {
+  level: 'Якість рівня', compression: 'Підтиснення / діапазон', proximity: 'Близькість', approach: 'Динаміка наближення',
+  contraction: 'Стиснення волатильності', flow: 'Обсяг / потік', freeSpace: 'Вільний простір',
+}
 const labels = {
-  minVolume: 'Обсяг за 24 год, USDT', minTouches: 'Незалежні дотики', distancePct: 'Макс. відстань, %',
-  levelScore: 'Якість рівня для READY', compression: 'Підтиснення для горизонтальних і похилих',
+  minVolume: 'Обсяг за 24 год, USDT', minTouches: 'Незалежні дотики',
+  levelScore: 'Якість рівня', compression: 'Підтиснення для горизонтальних і похилих',
   rangeScore: 'Якість діапазону', readiness: 'Готовність', rvol: 'RVOL підтвердження', freeSpace: 'Вільний простір, %',
   falseBars: 'Вікно хибного пробою, свічок', activeBars: 'Строк пробою, свічок',
   minTrendGeometry: 'Мін. точність похилої межі', minNearQuality: 'Якість рівня для моніторингу',
@@ -56,13 +68,15 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
 }) {
   const [policy, setPolicy, storageError] = useSavedState(hunterPolicyKey, hunterDefaults, decodeHunter)
   const [draft, setDraft] = useState(policy)
+  const [radarPolicy, setRadarPolicy] = useSavedState('breakout-hunter-radar-v5', radarDefaults, decodeRadar)
+  const [radarDraft, setRadarDraft] = useState(radarPolicy)
   const [legacy] = useSavedState('vanta-scanner-v2', decodeScannerSettings(null), decodeScannerSettings)
   const [geometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
   const [watch, setWatch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
-  const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v4', alertDefaults, decodeAlerts)
+  const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
   const [mode, setMode] = useState<HunterMode>('READY')
   const [listMode, setListMode] = useState<'markets' | 'signals'>('markets')
-  const [direction, setDirection] = useState<'ALL' | Direction>('ALL')
+  const [direction, setDirection] = useSavedState<'ALL' | Direction>('breakout-hunter-direction-v5', 'ALL', (value) => value === 'LONG' || value === 'SHORT' ? value : 'ALL')
   const [query, setQuery] = useState('')
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -74,9 +88,12 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   const [notice, setNotice] = useState<ScanRow | null>(null)
   const [scroll, setScroll] = useState(0)
   const [configuring, setConfiguring] = useState(false)
+  const [radarSummary, setRadarSummary] = useState<ReturnType<typeof summarizeRadar> | null>(null)
   const worker = useRef<Worker | null>(null), audio = useRef<AudioContext | null>(null)
-  const latest = useRef({ markets, policy, geometry, alertPolicy, watch })
-  useEffect(() => { latest.current = { markets, policy, geometry, alertPolicy, watch } }, [markets, policy, geometry, alertPolicy, watch])
+  const list = useRef<HTMLDivElement>(null)
+  const displayed = useRef(new Set<string>())
+  const latest = useRef({ markets, policy, radarPolicy, geometry, alertPolicy, watch })
+  useEffect(() => { latest.current = { markets, policy, radarPolicy, geometry, alertPolicy, watch } }, [markets, policy, radarPolicy, geometry, alertPolicy, watch])
   useEffect(() => {
     const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' })
     worker.current = instance
@@ -84,14 +101,14 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
     const factsListener = (event: Event) => instance.postMessage({ type: 'facts', facts: (event as CustomEvent<LiveFacts>).detail })
     window.addEventListener('breakout-market-facts', factsListener)
     const pending = new Map<string, ScanRow[]>()
-    const snapshots: SignalSnapshot[] = [], events: SignalEvent[] = [], outcomes: SignalOutcome[] = []
+    const snapshots: SignalSnapshot[] = [], events: SignalEvent[] = [], outcomes: SignalOutcome[] = [], radar: RadarRecord[] = []
     let metrics: Progress | null = null
     const flush = () => {
       if (pending.size) { const batch = Object.fromEntries(pending); pending.clear(); setEntries((previous) => ({ ...previous, ...batch })) }
       if (metrics) { setProgress(metrics); metrics = null }
-      if (snapshots.length || events.length || outcomes.length) {
+      if (snapshots.length || events.length || outcomes.length || radar.length) {
         void Promise.all([appendRecords('signals', snapshots.splice(0)), appendRecords('events', events.splice(0)),
-          appendRecords('outcomes', outcomes.splice(0))]).catch((issue) => setError(String(issue)))
+          appendRecords('outcomes', outcomes.splice(0)), appendRecords('radar', radar.splice(0))]).catch((issue) => setError(String(issue)))
       }
     }
     const aggregate = setInterval(flush, 100), clock = setInterval(() => setNow(Date.now()), 1000)
@@ -103,16 +120,19 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
       const { symbol, frame, records } = data
       pending.set(`${symbol}:${frame}`, data.rows)
       snapshots.push(...records.snapshots); events.push(...records.events); outcomes.push(...data.outcomes)
+      radar.push(...data.radar ?? [])
       const prefs = latest.current.alertPolicy
       const alert = data.alerts.find((row) => (prefs.enabled || latest.current.watch.includes(row.id))
         && prefs.stages.includes(row.status) && (prefs.direction === 'ALL' || prefs.direction === row.direction)
+        && (!isWarning(row.status) || Boolean(row.radar && Date.now() <= row.radar.validUntil))
         && (!prefs.minimum || (stageScore(row) ?? -1) >= prefs.minimum))
       if (!alert) return
       setNotice(alert)
-      if (prefs.sound && audio.current?.state === 'running') {
+      if ((alert.status === 'IMMINENT' ? prefs.imminentSound : prefs.sound) && audio.current?.state === 'running') {
         const context = audio.current, oscillator = context.createOscillator(), gain = context.createGain()
         gain.gain.value = 0.06; oscillator.connect(gain); gain.connect(context.destination)
-        oscillator.frequency.value = 660; oscillator.start(); oscillator.stop(context.currentTime + 0.12)
+        oscillator.frequency.value = alert.status === 'IMMINENT' ? 880 : 550; oscillator.start(); oscillator.stop(context.currentTime + 0.12)
+        if (alert.radar) radar.push({ id: `${alert.radar.episodeId}:${alert.radar.stage}:sound`, type: 'delivery', observedAt: Date.now(), row: alert, channel: 'sound' })
       }
     }
     instance.onerror = (event) => { setError(event.message); setRunning(false) }
@@ -125,19 +145,19 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   useEffect(() => { worker.current?.postMessage({ type: 'markets', markets }) }, [markets])
   useEffect(() => { worker.current?.postMessage({ type: 'watch', ids: watch }) }, [watch])
   const symbols = markets.map((market) => market.symbol).sort().join(',')
-  const configKey = JSON.stringify({ policy, geometry })
+  const configKey = JSON.stringify({ policy, radarPolicy, geometry })
   useEffect(() => {
     if (!running || !symbols) return
     let cancelled = false
-    const start = (events: SignalEvent[] = [], snapshots: SignalSnapshot[] = [], outcomes: SignalOutcome[] = []) => {
+    const start = (events: SignalEvent[] = [], snapshots: SignalSnapshot[] = [], outcomes: SignalOutcome[] = [], radar: RadarRecord[] = []) => {
       if (cancelled) return
       setProgress(null); setError(''); setEntries({}); setCooldown(0)
       const saved = latest.current
       worker.current?.postMessage({ type: 'start', markets: saved.markets, frames: saved.policy.frames,
-        favorites: [], config: saved.geometry, hunter: saved.policy, watched: saved.watch, journal: { events, snapshots, outcomes } })
+        favorites: [], config: saved.geometry, hunter: saved.policy, radar: saved.radarPolicy, watched: saved.watch, journal: { events, snapshots, outcomes, radar } })
     }
     void Promise.all([readRecords<SignalEvent>('events', 5000), readRecords<SignalSnapshot>('signals', 5000),
-      readRecords<SignalOutcome>('outcomes', 5000)]).then(([events, snapshots, outcomes]) => start(events, snapshots, outcomes))
+      readRecords<SignalOutcome>('outcomes', 5000), readRecords<RadarRecord>('radar', 15000)]).then(([events, snapshots, outcomes, radar]) => start(events, snapshots, outcomes, radar))
       .catch((issue) => { if (!cancelled) { setError(String(issue)); start() } })
     return () => { cancelled = true; worker.current?.postMessage({ type: 'stop' }) }
   }, [running, symbols, configKey])
@@ -149,20 +169,57 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
       if (direction !== 'ALL' && direction !== item.direction) continue
       if (query && !item.symbol.includes(query.trim().toUpperCase())) continue
       const market = marketMap.get(item.symbol)
-      const livePrice = item.livePrice ?? (market?.observedAt && market.observedAt >= item.updatedAt * 1000 && now - market.observedAt <= 30000 ? market.price : undefined)
-      const row = livePrice ? { ...item, livePrice, level: { ...item.level, ...distanceToBoundary(item, livePrice, now / 1000) } } : item
+      const browserPrice = market?.exchangeAt && market.exchangeAt > (item.radar?.exchangeEventAt ?? item.updatedAt * 1000)
+        && now - market.exchangeAt <= radarPolicy.ttlMs ? market.price : undefined
+      if (item.radar && browserPrice && isWarning(item.status)) {
+        const edge = edgeAt(item.level, item.direction, market!.exchangeAt! / 1000)
+        if (item.direction === 'LONG' ? browserPrice > edge : browserPrice < edge) continue
+      }
+      const row = !item.radar && browserPrice ? { ...item, livePrice: browserPrice,
+        level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
       const classified = qualifies(row, policy, now)
+      if (!running && (classified === 'READY' || classified === 'NEAR LEVEL')) continue
       if (classified) result[classified].push(row)
     }
-    for (const stage of hunterModes) result[stage] = topSetups(result[stage], true, true)
+    for (const stage of hunterModes) result[stage] = topSetups(result[stage], stage !== 'BREAKOUT', true)
+    result.READY.sort((a, b) => (b.setupScore ?? 0) - (a.setupScore ?? 0)
+      || a.level.distancePct - b.level.distancePct || b.checkedAt - a.checkedAt)
     return result
-  }, [entries, marketMap, now, policy, direction, query])
+  }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running])
   const rows = groups[mode]
+  const noticeVisible = notice && (!isWarning(notice.status) || running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
+    row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil))
   const focused = selected ? Object.values(entries).find((items) => items.some((row) => row.id === selected.id))?.find((row) => row.id === selected.id) ?? selected : null
   useEffect(() => {
     if (listMode === 'signals' && focused && selected && focused.status !== selected.status) onSelect(focused)
   }, [focused, selected, onSelect, listMode])
   const rowHeight = 66, start = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(scroll / rowHeight) - 3))
+  useLayoutEffect(() => {
+    if (!visible || listMode !== 'signals' || mode !== 'READY' || !list.current) return
+    const current = new Map(rows.slice(start, start + 32).flatMap((row) => row.radar ? [[row.radar.episodeId, row] as const] : []))
+    const observer = new IntersectionObserver((entries) => {
+      if (document.visibilityState !== 'visible') return
+      const seen: RadarRecord[] = []
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const row = current.get((entry.target as HTMLElement).dataset.episode ?? '')
+        if (!row?.radar || Date.now() > row.radar.validUntil) continue
+        const id = `${row.radar.episodeId}:${row.radar.stage}:display`
+        if (displayed.current.has(id)) continue
+        displayed.current.add(id)
+        seen.push({ id, type: 'display', observedAt: Date.now(), row })
+      }
+      void appendRecords('radar', seen).catch((issue) => setError(String(issue)))
+    }, { root: list.current })
+    list.current.querySelectorAll('[data-episode]').forEach((node) => observer.observe(node))
+    return () => observer.disconnect()
+  }, [visible, listMode, mode, rows, start])
+  useEffect(() => {
+    if (!visible || !noticeVisible || !notice?.radar || document.visibilityState !== 'visible') return
+    const id = `${notice.radar.episodeId}:${notice.radar.stage}:toast`
+    void appendRecords('radar', [{ id, type: 'delivery', channel: 'toast', observedAt: Date.now(), row: notice } satisfies RadarRecord])
+      .catch((issue) => setError(String(issue)))
+  }, [notice, visible, noticeVisible])
   const current = (key: 'frames' | 'higherFrames', frame: string) => draft[key].includes(frame)
   const updateFrame = (key: 'frames' | 'higherFrames', frame: string) => setDraft((previous) => ({
     ...previous, [key]: previous[key].includes(frame) ? previous[key].filter((item) => item !== frame) : [...previous[key], frame],
@@ -199,6 +256,22 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
           }} />
         </label>)}
       </div>
+      <div className="scanner-filter-grid">
+        <label><input type="checkbox" checked={radarDraft.strict} onChange={(e) => setRadarDraft({ ...radarDraft, strict: e.target.checked })} />Суворий радар</label>
+        {([
+          ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум видимої ліквідності з кожного боку, USDT'],
+          ['ttlMs', 'Термін актуальності ціни, мс'], ['tickBuffer', 'Буфер підтвердження, тіки'], ['lateATR', 'Запізнілий вхід, ATR'],
+        ] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min="0" step="any" value={radarDraft[key]}
+          onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, [key]: e.target.valueAsNumber }) }} /></label>)}
+      </div>
+      <details><summary>Ваги оцінки підготовки</summary>
+        <div className="scanner-filter-grid">
+          {(Object.keys(radarDraft.weights) as (keyof typeof radarDraft.weights)[]).map((factor) => <label key={factor}>{radarFactorLabels[factor]}
+            <input type="number" min="0" max="100" value={radarDraft.weights[factor]} onChange={(e) => {
+              if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, weights: { ...radarDraft.weights, [factor]: e.target.valueAsNumber } })
+            }} /></label>)}
+        </div>
+      </details>
       {(['frames', 'higherFrames'] as const).map((key) => <fieldset key={key}>
         <legend>{key === 'frames' ? 'Глобальний цикл' : 'Таймфрейми підтвердження рівня'}</legend>
         {scanFrames.map((frame) => <label key={frame}><input type="checkbox" checked={current(key, frame)}
@@ -206,20 +279,41 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
       </fieldset>)}
       <details><summary>Сповіщення</summary>
         <label><input type="checkbox" checked={alertPolicy.enabled} onChange={(e) => setAlertPolicy({ ...alertPolicy, enabled: e.target.checked })} />Усі відповідні ситуації</label>
-        <label><input type="checkbox" checked={alertPolicy.sound} onChange={(e) => {
-          if (e.target.checked) { audio.current ??= new AudioContext(); void audio.current.resume() }
-          setAlertPolicy({ ...alertPolicy, sound: e.target.checked })
-        }} />Звук</label>
+        {([['sound', 'Звук підготовки / пробою'], ['imminentSound', 'Звук впритул до межі']] as const).map(([key, label]) =>
+          <label key={key}><input type="checkbox" checked={alertPolicy[key]} onChange={(e) => {
+            if (e.target.checked) { audio.current ??= new AudioContext(); void audio.current.resume() }
+            setAlertPolicy({ ...alertPolicy, [key]: e.target.checked })
+          }} />{label}</label>)}
         <label>Напрямок <select value={alertPolicy.direction} onChange={(e) => setAlertPolicy({ ...alertPolicy, direction: e.target.value as typeof alertPolicy.direction })}>
           <option value="ALL">Усі</option><option>LONG</option><option>SHORT</option>
         </select></label>
         <label>Мін. оцінка <input type="number" min="0" max="100" value={alertPolicy.minimum}
           onChange={(e) => setAlertPolicy(decodeAlerts({ ...alertPolicy, minimum: e.target.valueAsNumber }))} /></label>
         {alertStages.map((stage) => <label key={stage}><input type="checkbox" checked={alertPolicy.stages.includes(stage)}
-          onChange={(e) => setAlertPolicy({ ...alertPolicy, stages: e.target.checked ? [...alertPolicy.stages, stage] : alertPolicy.stages.filter((value) => value !== stage) })} />{stage}</label>)}
+          onChange={(e) => setAlertPolicy({ ...alertPolicy, stages: e.target.checked ? [...alertPolicy.stages, stage] : alertPolicy.stages.filter((value) => value !== stage) })} />{statusLabels[stage] ?? stage}</label>)}
       </details>
-      <button onClick={() => { setPolicy(decodeHunter(draft)); setConfiguring(false) }}>Зберегти профіль</button>
-      <button onClick={() => setDraft(hunterDefaults)}>Початкові значення</button>
+      <details><summary>Час обробки радара</summary>
+        <p>Пари з перевіреними свічками {progress?.coveredPairs ?? 0}/{markets.length} · активні рівні на {progress?.watchCount ?? 0} парах · швидкі потоки {progress?.hotCount ?? 0}</p>
+        <p>WebSocket {progress?.streamConnected ?? 0}/{progress?.streamTotal ?? 0} · у черзі {progress?.queue ?? 0} · застарілі або на відновленні {progress?.staleModels ?? 0}/{progress?.total ?? 0} · оновлення {progress ? new Date(progress.at).toLocaleTimeString('uk-UA') : '—'}</p>
+        <p>За p50 / p95 / p99, мс · біржа → клієнт {progress?.radarTiming?.transport.map((v) => v ?? '—').join(' / ') ?? '—'} · клієнт → аналіз {progress?.radarTiming?.processing.map((v) => v ?? '—').join(' / ') ?? '—'}</p>
+        <p>Вибірка {progress?.radarTiming?.count ?? 0} · від’ємний зсув годинника {progress?.radarTiming?.skew ?? 0}</p>
+      </details>
+      <details onToggle={(event) => {
+        if (event.currentTarget.open) void readRecords<RadarRecord>('radar', 15000)
+          .then((records) => setRadarSummary(summarizeRadar(records, Date.now()))).catch((issue) => setError(String(issue)))
+      }}>
+        <summary>Журнал випередження</summary>
+        {radarSummary && <>
+          <p>Ранніх епізодів {radarSummary.algorithm.count} · показано на екрані {radarSummary.shown.count} · перетинів у журналі {radarSummary.inspected} · хибних пробоїв {radarSummary.errors}</p>
+          <p>Випередження 1–10 хв · алгоритм {radarSummary.algorithm.lead1to10}/{radarSummary.algorithm.measured} · екран {radarSummary.shown.lead1to10}/{radarSummary.shown.measured} · запізнілих показів {radarSummary.shown.late}</p>
+          <p>Обробка → екран / сповіщення, p50 / p95 / p99, мс · {radarSummary.renderMs.map((v) => v ?? '—').join(' / ')} · {radarSummary.notifyMs.map((v) => v ?? '—').join(' / ')}</p>
+          <table><thead><tr><th>Хвилини</th><th>Перетини / оцінені</th><th>Незавершені</th><th>Невизначені</th></tr></thead>
+            <tbody>{radarSummary.shown.horizons.map((item) => <tr key={item.horizon}><td>{item.horizon}</td>
+              <td>{item.matched}/{item.mature}</td><td>{item.censored}</td><td>{item.unknown}</td></tr>)}</tbody></table>
+        </>}
+      </details>
+      <button onClick={() => { setPolicy(decodeHunter(draft)); setRadarPolicy(decodeRadar(radarDraft)); setConfiguring(false) }}>Зберегти профіль</button>
+      <button onClick={() => { setDraft(hunterDefaults); setRadarDraft(radarDefaults) }}>Початкові значення</button>
     </div>}
     <div className="hunter-grid">
       <aside className="hunter-list">
@@ -232,17 +326,17 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
         </div>
         {listMode === 'signals' && <>
         <input aria-label="Знайти ситуацію" value={query} placeholder="Пошук за символом" onChange={(e) => { setQuery(e.target.value); setScroll(0) }} />
-        <div className="scanner-table-scroll" onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
+        <div className="scanner-table-scroll" ref={list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
           {!rows.length && <p className="scanner-empty">{running ? 'У цій стадії немає ситуацій за поточними порогами.' : 'Запустіть сканування ф’ючерсів.'}</p>}
           <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
             {rows.slice(start, start + 32).map((row, i) => <button key={`${row.id}:${row.confirmed}`} className="scanner-table-row"
               aria-pressed={selected?.id === row.id} data-symbol={row.symbol} data-direction={row.direction}
-              data-edge={edgeAt(row.level, row.direction, now / 1000)}
+              data-edge={row.radar?.edge ?? edgeAt(row.level, row.direction, now / 1000)} data-episode={row.radar?.episodeId}
               style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }}
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
               <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row) ?? 'N/A'}/100</span>
-              <small>{row.formation} · {row.confirmed ? row.status : 'Попередній'} · {new Date(row.checkedAt).toLocaleTimeString('uk-UA')}</small>
+              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {new Date(row.checkedAt).toLocaleTimeString('uk-UA')}</small>
             </button>)}
           </div>
         </div>
@@ -252,16 +346,24 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
       {listMode === 'signals' && <aside className="hunter-detail">
         {focused ? <>
           <strong>{focused.symbol} · {focused.frame} · {focused.direction}</strong>
-          <p>{focused.formation} · {focused.status}</p>
+          <p>{focused.formation} · {statusLabels[focused.status] ?? focused.status}</p>
           <button aria-pressed={watch.includes(focused.id)} onClick={() => setWatch((previous) => previous.includes(focused.id)
             ? previous.filter((id) => id !== focused.id) : [...previous, focused.id])}>{watch.includes(focused.id) ? 'Не стежити' : 'Стежити за рівнем'}</button>
           <SetupDiagnostics setup={focused} />
+          {focused.radar && <details open>
+            <summary>Оцінка радара · {focused.radar.score}/100</summary>
+            <p>Ціна {formatPrice(focused.livePrice ?? focused.price)} · межа {formatPrice(focused.radar.edge)} · {focused.radar.distancePct.toFixed(2)}% / {focused.radar.distanceATR.toFixed(2)} ATR{focused.radar.insideZone ? ' · у зоні' : ''}</p>
+            <p>Якість {focused.levelScore}/100 · дотики {focused.level.touches} · покриття {focused.radar.coverage}%</p>
+            <p>Перша поява {new Date(focused.radar.firstAt).toLocaleTimeString('uk-UA')} · ціна оновлена {new Date(focused.radar.exchangeEventAt).toLocaleTimeString('uk-UA')}</p>
+            <p>Вільний простір {focused.scenario?.freeSpacePct?.toFixed(2) ?? '—'}% · буфер {formatPrice(focused.radar.buffer)}</p>
+            <p>Відкритий інтерес {focused.marketFacts?.analytics?.oi != null ? 'є' : '—'} · CVD {focused.marketFacts?.analytics?.cvdImbalance != null ? 'є' : '—'} · стакан {focused.marketFacts?.book?.complete ? 'є' : '—'}</p>
+          </details>}
           <p>Обсяг за 24 год {formatPrice(focused.quoteVolume)} USDT · RVOL {focused.rvol?.toFixed(2) ?? 'N/A'}</p>
         </> : <p>Виберіть ситуацію, щоб переглянути рівень, оцінки й ризики.</p>}
       </aside>}
     </div>
-    {notice && <div className="scanner-notices hunter-notice" role="status">
-      {notice.symbol} · {notice.frame} · {notice.direction} · {notice.status} · {formatPrice(notice.level.price)}
+    {noticeVisible && notice && <div className="scanner-notices hunter-notice" role="status">
+      {notice.symbol} · {notice.frame} · {notice.direction} · {statusLabels[notice.status] ?? notice.status} · {formatPrice(notice.level.price)}
       {' · '}{new Date((notice.eventAt ?? notice.updatedAt) * 1000).toLocaleTimeString('uk-UA')} · {notice.formation}
       <button onClick={() => setNotice(null)}>Закрити</button>
     </div>}

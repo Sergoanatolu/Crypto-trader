@@ -6,7 +6,7 @@ import { mean } from './math.ts'
 
 // Process confirmations and candles in timestamp order. A pivot becomes available
 // only at i + radius; its wick time is an anchor, never a historical signal time.
-export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0): Zone[] {
+export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0, tickBuffer = 0): Zone[] {
   type Internal = Zone & { lastIndex: number; departed: boolean; reactionCounted: boolean; beyond: number; breakIndex: number; confirmedIndex: number; touchVolumes: number[]; reactionStrengths: number[]; deviations: number[]; violations: number; observations: number }
   const zones: Internal[] = []
   const volumeBaseline: number[] = []
@@ -39,7 +39,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
       if (zone.status === 'INVALIDATED') continue
       const sign = zone.originalKind === 'high' ? 1 : -1
       const outside = sign * (bar.close - zone.price) > (zone.high - zone.low) / 2
-      const beyond = sign * (bar.close - zone.price) > (zone.high - zone.low) / 2 + a * cfg.breakATR
+      const beyond = sign * (bar.close - zone.price) > (zone.high - zone.low) / 2 + Math.max(a * cfg.breakATR, tickSize * tickBuffer)
       const inside = sign * (bar.close - zone.price) < -(zone.high - zone.low) / 2
       const touched = bar.high >= zone.low && bar.low <= zone.high
       const departure = (zone.kind === 'high' ? zone.price - bar.close : bar.close - zone.price) / a

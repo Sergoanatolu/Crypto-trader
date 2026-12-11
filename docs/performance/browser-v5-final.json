@@ -1,0 +1,18 @@
+{
+  "workload": "600 synthetic symbols, 2 TF, real fixture replayed, 20ms HTTP latency, 1ms pacing; not live throughput",
+  "label": "v5-final",
+  "elapsedMs": 19777,
+  "firstResultMs": 1947,
+  "pageTaskCpuSeconds": 7.958404999999999,
+  "pageJSHeapBytes": 49644708,
+  "requests": 1238,
+  "errors": [],
+  "uiFrameLatencyMs": 15.900000000372529,
+  "frameGaps": {
+    "count": 1013,
+    "p50": 16.699999999999818,
+    "p95": 33.30000000000109,
+    "max": 566.7
+  },
+  "progress": "1200/1200 · помилок 0"
+}

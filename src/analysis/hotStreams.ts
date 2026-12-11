@@ -1,4 +1,4 @@
-export type PriceEvent = { symbol: string; price: number; at: number; source: 'trade' | '1m' | 'base' }
+export type PriceEvent = { symbol: string; price: number; at: number; exchangeEventAt?: number; receivedAt?: number; sequence?: number; wick?: { time: number; high: number; low: number }; source: 'trade' | '1m' | 'base' | 'ticker' | 'replay' }
 
 type Shard = {
   wanted: Set<string>
@@ -76,6 +76,7 @@ export class HotStreams {
       shard.retry = setTimeout(() => { shard.retry = undefined; this.reconcile(shard) }, delay)
     }
     socket.onmessage = ({ data }) => {
+      const receivedAt = Date.now()
       if (this.stopped || shard.socket !== socket) return
       try {
         const raw = JSON.parse(data)
@@ -86,7 +87,10 @@ export class HotStreams {
         const price = Number(trade ? item.p : item.k.c), at = Number(trade ? item.T : item.E)
         if (!(price > 0) || !Number.isFinite(price) || !Number.isFinite(at)) return
         shard.attempt = 0
-        this.onPrice({ symbol: item.s, price, at, source: trade ? 'trade' : '1m' })
+        const publishedAt = Number(item.E)
+        this.onPrice({ symbol: item.s, price, at, exchangeEventAt: Number.isFinite(publishedAt) ? publishedAt : at,
+          receivedAt, source: trade ? 'trade' : '1m', sequence: trade && Number.isSafeInteger(item.a) ? item.a : undefined,
+          wick: trade ? undefined : { time: Number(item.k.t), high: Number(item.k.h), low: Number(item.k.l) } })
       } catch { /* Ignore invalid messages without refreshing the observed price. */ }
     }
   }

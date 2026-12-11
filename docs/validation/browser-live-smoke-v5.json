@@ -1,0 +1,24 @@
+{
+  "javascriptErrors": [],
+  "pairs": 522,
+  "firstCoveredMs": 955,
+  "baseCycleMs": 73008,
+  "status": "522/522 · помилок 0",
+  "diagnostics": {
+    "processingLag": "0",
+    "queue": "0",
+    "closedUpdates": "0",
+    "contextReady": "false",
+    "watchCount": "476",
+    "hotCount": "140",
+    "wsConnected": "7",
+    "wsTotal": "7",
+    "restRequests": "526",
+    "hotLagP95": "-416",
+    "bootstrapMs": "72376"
+  },
+  "modes": "Біля рівня 543\nРадар пробоїв 0\nПробої 335\nРетести 54",
+  "depthAndTrades": true,
+  "manualMarketSelection": true,
+  "observedAt": "2026-12-11T19:08:49.939Z"
+}

@@ -40,7 +40,7 @@ test('profile fixed 600 pairs by two timeframes', async ({ page, context }) => {
   const gaps = await page.evaluate(() => (globalThis as unknown as { __profileGaps: number[] }).__profileGaps.sort((a, b) => a - b))
   const result = { workload: '600 synthetic symbols, 2 TF, real fixture replayed, 20ms HTTP latency, 1ms pacing; not live throughput', label: process.env.PROFILE, elapsedMs: Date.now() - start, firstResultMs: firstAt, pageTaskCpuSeconds: metrics.TaskDuration - initial.TaskDuration, pageJSHeapBytes: metrics.JSHeapUsedSize, requests, errors, uiFrameLatencyMs: responsiveness, frameGaps: { count: gaps.length, p50: gaps[Math.floor(gaps.length * .5)], p95: gaps[Math.floor(gaps.length * .95)], max: gaps.at(-1) }, progress: await page.locator('.scanner-progress').innerText() }
   mkdirSync('docs/performance', { recursive: true }); writeFileSync(`docs/performance/browser-${process.env.PROFILE}.json`, JSON.stringify(result, null, 2))
-  if (process.env.PROFILE?.startsWith('v4-final')) {
+  if (process.env.PROFILE === 'v5-final' || process.env.PROFILE?.startsWith('v4-final')) {
     const diagnostics = page.locator('.scanner-progress')
     await expect(diagnostics).toHaveAttribute('data-context-ready', 'true', { timeout: 60000 })
     await expect(diagnostics).toHaveAttribute('data-queue', '0')

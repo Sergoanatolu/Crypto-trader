@@ -8,7 +8,7 @@ import type { AnalysisInput, Report, Setup, Zone } from './types.ts'
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
 import { atrSeries, clamp, confirmedPivots, relativeVolume, validateBars } from './math.ts'
 import { horizontalLevels } from './horizontal.ts'
-import { detectCompression, detectConsolidation, trendLines } from './formations.ts'
+import { compressionContext, detectCompression, detectConsolidation, trendLines } from './formations.ts'
 
 export { scoreFactors } from './scoring.ts'
 
@@ -34,7 +34,7 @@ function closedHigherLevels(bars: Bar[], frame: string, decisionTime: number, cf
 }
 
 function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Report {
-  const { symbol, frame, tickSize = 0 } = input
+  const { symbol, frame, tickSize = 0, tickBuffer = 0 } = input
   const step = frameSeconds(frame)
   const report: Report = { symbol, frame, asOf: bars.at(-1)?.time ?? 0, atr: 0, rvol: null, levels: [], trends: [], patterns: [], compression: null, consolidation: null, setups: [], provisional: [], issues: [], bars: bars.length }
   report.issues = validateBars(bars, step)
@@ -45,6 +45,13 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   const decision = report.asOf + step, price = bars.at(-1)!.close
   report.atr = a
   report.rvol = relativeVolume(bars)
+  if (input.earlyTracking) {
+    const recent = bars.slice(-3)
+    const volume = recent.reduce((sum, bar) => sum + bar.volume, 0)
+    if (volume > 0 && recent.every((bar) => bar.takerBuyVolume != null && bar.takerBuyVolume >= 0 && bar.takerBuyVolume <= bar.volume)) {
+      report.takerImbalance = 2 * recent.reduce((sum, bar) => sum + bar.takerBuyVolume!, 0) / volume - 1
+    }
+  }
   const series = input.higherSeries ?? (input.higherBars && input.higherFrame ? [{ frame: input.higherFrame, bars: input.higherBars }] : [])
   const higher = series.flatMap((source) => {
     if (frameSeconds(source.frame) <= step) return []
@@ -56,17 +63,19 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     && Math.max(item.low, zone.low - a * 0.5) <= Math.min(item.high, zone.high + a * 0.5)))
     .map((item) => item.frame)
   const attachHTF = (zone: Zone) => withLevelQuality(zone, cfg, { higherFrame: !higher.length ? null : matching(zone).length ? 100 : 0 })
-  report.levels = horizontalLevels(bars, atr, pivots, frame, cfg, tickSize).map(attachHTF)
+  report.levels = horizontalLevels(bars, atr, pivots, frame, cfg, tickSize, tickBuffer).map(attachHTF)
   report.trends = trendLines(bars, atr, pivots, cfg)
   report.consolidation = detectConsolidation(bars, atr, frame, cfg)
   const policy = input.hunterPolicy ?? hunterDefaults
   const barriers = [...report.levels, ...higher.flatMap((item) => item.levels)]
+  const compressionInputs = compressionContext(bars, atr, pivots, cfg)
   const add = (zone: Zone, boundaryType: BoundaryType, rangeScore = 0) => {
     const edge = edgeAt(zone, zone.originalKind === 'high' ? 'LONG' : 'SHORT', decision)
     zone = { ...zone, distancePct: Math.abs(price - edge) / price * 100, distanceATR: Math.abs(price - edge) / a }
-    if (zone.status === 'INVALIDATED' || zone.distanceATR > cfg.model.radar.watchATR || zone.touches < cfg.minTouches) return
+    if (zone.status === 'INVALIDATED' || zone.touches < cfg.minTouches) return
+    if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) return
     if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) return
-    const compression = zone.breakTime === null ? detectCompression(bars, atr, pivots, zone, cfg) : null
+    const compression = zone.breakTime === null ? detectCompression(bars, atr, pivots, zone, cfg, compressionInputs) : null
     if (compression && (!report.compression || compression.score > report.compression.score)) report.compression = compression
     const htf = matching(zone)
     const confluence = higher.length ? Boolean(htf.length) : null
@@ -93,7 +102,7 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     report.setups.push(result)
   }
   for (const zone of report.levels) add(zone, 'horizontal')
-  for (const { range, zone } of rangeBoundaries(bars, atr, frame, cfg, tickSize)) {
+  for (const { range, zone } of rangeBoundaries(bars, atr, frame, cfg, tickSize, input.earlyTracking ? price * 0.04 : 0, tickBuffer)) {
     const scored = attachHTF(withLevelQuality(zone, cfg, {
       touches: (1 - Math.exp(-zone.touches / 2)) * 100,
       reaction: (range.contained ?? 0) * 100,
@@ -117,7 +126,7 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
       breakTime: null, confirmedAt: null, distancePct: 0, distanceATR: 0, frame,
       projection: { at: trend.to, perSecond: trend.slope / step, until: trend.to + step * cfg.model.radar.projectionBars, geometry: trend.geometry ?? 0 },
     }
-    const tracked = trackBoundary(zone, bars, atr, cfg)
+    const tracked = trackBoundary(zone, bars, atr, cfg, tickSize * tickBuffer)
     const scored = attachHTF(withLevelQuality(tracked, cfg, {
       touches: (1 - Math.exp(-trend.touches / cfg.model.levelQuality.touchScale)) * 100,
       geometry: trend.geometry ?? null, reaction: trend.reaction ?? null, volume: trend.volumeQuality ?? null,

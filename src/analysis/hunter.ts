@@ -97,7 +97,7 @@ export function grade<T extends Setup>(setup: T, policy: HunterPolicy): T {
 }
 
 export const isPreBreakout = (setup: Setup) => setup.confirmed && setup.level.breakTime === null
-  && !['BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT', 'INVALIDATED'].includes(setup.status)
+  && !['BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT', 'INVALIDATED', 'LATE'].includes(setup.status)
 
 export function readyReasons(row: Setup, policy: HunterPolicy, available: { volume: number | null; current: boolean }) {
   const reasons: string[] = []
@@ -125,7 +125,12 @@ export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
   const edge = edgeAt(row.level, row.direction, now / 1000)
   const outside = row.direction === 'LONG' ? price > edge : price < edge
   if (row.status === 'BREAKOUT' || row.status === 'CONFIRMED') return 'BREAKOUT'
+  if (row.status === 'LATE') return 'BREAKOUT'
   if (row.status === 'RETEST') return 'RETEST'
+  if (row.radar) {
+    if (now > row.radar.validUntil || row.radar.crossedAt !== undefined || outside) return null
+    return row.status === 'PRE_BREAKOUT' || row.status === 'IMMINENT' ? 'READY' : 'NEAR LEVEL'
+  }
   if (!isPreBreakout(row) || outside || row.level.distancePct > policy.distancePct) return null
   return row.status === 'READY' ? 'READY' : 'NEAR LEVEL'
 }

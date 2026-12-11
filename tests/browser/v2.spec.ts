@@ -78,9 +78,13 @@ test('order book bridges buffered deltas and resynchronizes on a gap', async ({ 
   await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано', { timeout: 10000 })
 })
 
-test('a live price crossing reaches BREAKOUT before the global cycle finishes', async ({ context, page }) => {
-  await provider(context, { count: 600 })
-  await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({ distancePct: 2, minNearQuality: 20 })))
+test('ticker warning and trade crossing reach the UI before the global cycle finishes', async ({ context, page }) => {
+  let ticker: WebSocketRoute | undefined
+  await provider(context, { count: 600, socket: (socket) => { if (socket.url().includes('!ticker@arr')) ticker = socket } })
+  await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({
+    distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0,
+    minTouches: 2, readiness: 0, freeSpace: 0, minVolume: 0,
+  })))
   await page.goto('./')
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
   await page.locator('.hunter-bar > button').first().click()
@@ -96,20 +100,52 @@ test('a live price crossing reaches BREAKOUT before the global cycle finishes', 
     return false
   }).toBe(true)
   const scanner = page.workers()[0]
-  await scanner.evaluate(({ edge, sign }) => {
+  const send = (fraction: number) => scanner.evaluate(({ edge, sign, fraction }) => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: { data: string }) => void }[] }).__testSockets
     const socket = sockets.find((item) => item.url.includes('btcusdt@aggTrade'))!
     const now = Date.now()
-    for (const [offset, multiplier] of [[0, -1], [1, 1]]) socket.onmessage({ data: JSON.stringify({ data: {
-      e: 'aggTrade', s: 'BTCUSDT', T: now + offset, p: String(edge + sign * multiplier * edge * 0.002),
+    socket.onmessage({ data: JSON.stringify({ data: {
+      e: 'aggTrade', s: 'BTCUSDT', T: now, E: now, p: String(edge + sign * fraction * edge),
     } }) })
-  }, { edge, sign })
+  }, { edge, sign, fraction })
+  expect(ticker).toBeDefined()
+  ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(edge - sign * 0.0003 * edge), E: Date.now(), P: '1', q: '100000000' }]))
+  await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
+  await page.getByRole('textbox', { name: 'Знайти ситуацію' }).fill('BTCUSDT')
+  const early = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Впритул' }).first()
+  await expect(early).toBeVisible()
+  const id = await early.getAttribute('data-episode')
+  const episode = page.locator(`button.scanner-table-row[data-episode="${id}"]`)
+  const recorded = () => page.evaluate((key) => new Promise<{ type: string; status: string; at: number }[]>((resolve, reject) => {
+    const open = indexedDB.open('breakout-terminal')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const request = db.transaction('radar').objectStore('radar').getAll()
+      request.onerror = () => { db.close(); reject(request.error) }
+      request.onsuccess = () => {
+        db.close()
+        resolve(request.result.filter((item) => item.row.radar?.episodeId === key)
+          .map((item) => ({ type: item.type, status: item.row.status, at: item.observedAt })))
+      }
+    }
+  }), id)
+  await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'display')).toHaveLength(1)
+  await send(0.002)
   await page.getByRole('button', { name: /^Пробої/ }).click()
-  await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Попередній' }).first()).toBeVisible()
+  await expect(episode).toBeVisible()
+  await expect(episode).toContainText(/Попередній|Запізно/)
+  await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'stage' && ['BREAKOUT', 'LATE'].includes(entry.status))).toHaveLength(1)
+  const audit = await recorded()
+  expect(audit.find((entry) => entry.type === 'display')!.at).toBeLessThan(audit.find((entry) => ['BREAKOUT', 'LATE'].includes(entry.status))!.at)
   await expect(page.locator('.scanner-progress')).not.toContainText('600/600')
+  await send(-0.0003)
+  await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
+  await expect(episode).toHaveCount(0)
   await scanner.evaluate(() => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; close: () => void }[] }).__testSockets
     sockets.find((item) => item.url.includes('btcusdt@kline_5m'))!.close()
   })
-  await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Попередній' })).toHaveCount(0)
+  await page.getByRole('button', { name: /^Пробої/ }).click()
+  await expect(episode).toHaveCount(0)
 })

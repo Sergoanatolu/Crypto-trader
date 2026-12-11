@@ -5,7 +5,7 @@ import { crossedBoundary, edgeAt } from './hunter.ts'
 import { mean } from './math.ts'
 import type { Consolidation, Zone } from './types.ts'
 
-export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: AnalysisConfig): Zone {
+export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: AnalysisConfig, minBuffer = 0): Zone {
   const step = frameSeconds(zone.frame)
   const direction = zone.originalKind === 'high' ? 'LONG' : 'SHORT'
   const sign = direction === 'LONG' ? 1 : -1
@@ -27,7 +27,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
       status = i - breakIndex <= cfg.model.lifecycle.falseBars ? 'FALSE_BREAKOUT' : 'INVALIDATED'
       break
     }
-    const buffered = distance > atr[i] * cfg.breakATR
+    const buffered = distance > Math.max(atr[i] * cfg.breakATR, minBuffer)
     if (confirmedAt === null) {
       closes = buffered ? closes + 1 : 0
       const baseline = i >= 20 ? mean(bars.slice(i - 20, i).map((item) => item.volume)) : 0
@@ -51,7 +51,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
     distanceATR: Math.abs(price - edge) / (atr.at(-1) || 1) }
 }
 
-export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig, tick: number) {
+export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig, tick: number, trackDistance = 0, tickBuffer = 0) {
   const step = frameSeconds(frame), result: { range: Consolidation; zone: Zone }[] = []
   const decision = bars.at(-1)!.time + step, price = bars.at(-1)!.close
   // Only complete windows can propose boundaries. Anchor the cadence in exchange
@@ -64,7 +64,7 @@ export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: 
     const tolerance = Math.max(tick, atr[i] * cfg.zoneATR)
     for (const kind of ['high', 'low'] as const) {
       const center = range[kind], touches = kind === 'high' ? range.touchesHigh : range.touchesLow
-      if (Math.abs(price - center) > atr.at(-1)! * (cfg.model.radar.watchATR + 1)) continue
+      if (Math.abs(price - center) > Math.max(trackDistance, atr.at(-1)! * (cfg.model.radar.watchATR + 1))) continue
       const createdAt = bars[i].time + step
       const zone = trackBoundary({
         id: `${frame}:range:${kind}:${createdAt}`, frame, kind, originalKind: kind, price: center,
@@ -72,7 +72,7 @@ export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: 
         lastTouch: range.end, touches, reactions: touches, score: range.score, volumeRatio: 0,
         breakTime: null, confirmedAt: null, roleReversed: false, status: 'CONSOLIDATION',
         distancePct: 0, distanceATR: 0, touchTimes: kind === 'high' ? range.highTimes : range.lowTimes,
-      }, bars, atr, cfg)
+      }, bars, atr, cfg, tick * tickBuffer)
       const touchTimes = new Set(zone.touchTimes)
       const volumeSamples = bars.slice(start, i + 1).flatMap((bar, index) => {
         const absolute = start + index

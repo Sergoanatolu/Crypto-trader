@@ -25,7 +25,7 @@ test('manual pair selection works without starting the scanner', async ({ page, 
   await page.goto('./')
   await expect(page.locator('.terminal-nav button')).toHaveText(['Сканер', 'Ліквідність'])
   await expect(page.locator('.hunter-modes button')).toHaveCount(4)
-  await expect(page.getByRole('button', { name: /^Готові/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /^Радар пробоїв/ })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.local-chart')).toBeVisible()
   await expect(page.locator('.hunter-rvol')).toBeVisible()
   await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETH')

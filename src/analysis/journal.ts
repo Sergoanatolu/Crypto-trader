@@ -5,7 +5,7 @@ export type SignalSnapshot = { id: string; version: string; configId: string; co
 export type SignalEvent = { id: string; snapshotId: string; time: number; observedAt: number; from: Status | null; to: Status; reason: string; decision: Setup }
 function canonical(value: unknown): string { if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`; if (value && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`; return JSON.stringify(value) }
 export function configHash(value: unknown) { let hash = 2166136261; for (const char of canonical(value)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619); return (hash >>> 0).toString(16) }
-const reasons: Record<Status, string> = { WATCHING: 'Рівень доступний для спостереження', FORMING: 'Формація знайдена', APPROACHING: 'Ціна наблизилась до межі', COMPRESSION: 'Геометрія та оцінка підтиснення відповідають порогу', CONSOLIDATION: 'Ціна в підтвердженому діапазоні', READY: 'Досягнуто налаштований поріг якості', BREAKOUT: 'Закриття за межею з ATR-буфером', CONFIRMED: 'Послідовні закриття та обсяг відповідають умовам', RETEST: 'Окремий повторний тест після пробою', FALSE_BREAKOUT: 'Повернення за первинну межу', INVALIDATED: 'Формація втратила валідність або актуальність' }
+const reasons: Record<Status, string> = { WATCHING: 'Рівень доступний для спостереження', FORMING: 'Формація знайдена', APPROACHING: 'Ціна наблизилась до межі', COMPRESSION: 'Геометрія та оцінка підтиснення відповідають порогу', CONSOLIDATION: 'Ціна в підтвердженому діапазоні', READY: 'Досягнуто налаштований поріг якості', PRE_BREAKOUT: 'Радар виявив підготовку до пробою', IMMINENT: 'Ціна впритул до межі', LATE: 'Ціна вже відійшла за межу', BREAKOUT: 'Закриття за межею з ATR-буфером', CONFIRMED: 'Послідовні закриття та обсяг відповідають умовам', RETEST: 'Окремий повторний тест після пробою', FALSE_BREAKOUT: 'Повернення за первинну межу', INVALIDATED: 'Формація втратила валідність або актуальність' }
 export class SignalLedger {
   private states = new Map<string, Status>()
   restore(events: SignalEvent[]) {
@@ -30,7 +30,12 @@ export class SignalLedger {
   }
 }
 export type JournalNote = { id: string; time: number; symbol: string; text: string; paper?: { positionId: string; direction: 'LONG' | 'SHORT'; entry: number; size: number; exit: number | null; pnl: number | null; feeBps: number; slippageBps: number } }
-const stores = ['signals', 'events', 'notes', 'outcomes', 'backtests'] as const
+export type RadarRecord = {
+  id: string; observedAt: number; type: 'stage' | 'crossing' | 'resolution' | 'display' | 'delivery'; row: ScanRow
+  policy?: import('./preBreakout.ts').RadarPolicy; channel?: 'toast' | 'sound'
+  crossing?: { from?: number; through: number }
+}
+const stores = ['signals', 'events', 'notes', 'outcomes', 'backtests', 'radar'] as const
 type Store = typeof stores[number]
 let database: Promise<IDBDatabase> | undefined
 function openDatabase() {

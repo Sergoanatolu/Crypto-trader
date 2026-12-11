@@ -1,0 +1,7 @@
+{
+  "readyMs": 34062,
+  "totalRequestsAfterContext": 1809,
+  "batchSize": 600,
+  "elapsedMs": 3610,
+  "p95Ms": 2987
+}

@@ -88,7 +88,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
         }
         if (!focusedOnly && l.consolidation && r?.consolidation) { const c = r.consolidation; zone(c.start, c.end, c.low, c.high, '#a697de22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Консолідація ${c.score} · ${c.bars} св.`, xx, yy - 5, '#b6a8ec') }
         const compression = focusedOnly ? focusRow?.structure : r?.compression
-        if (l.compression && compression && compression.score >= 60) {
+        if (l.compression && compression && (compression.score >= 60 || focusRow?.status === 'PRE_BREAKOUT' || focusRow?.status === 'IMMINENT')) {
           zone(compression.start, compression.end, compression.low, compression.high, '#e7a96d22')
         }
         const levels = focusedOnly ? focusRow && !focusRow.level.projection ? [focusRow.level] : [] : r?.levels ?? []
@@ -96,10 +96,11 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
           const xx = x(z.anchorTime), yy = y(z.price), upper = y(z.high), lower = y(z.low)
           if (xx === null || yy === null || upper === null || lower === null || xx > w) continue
           const setup = focusRow ?? r?.setups.find((s) => s.level.id === z.id)
-          const broken = z.breakTime !== null, color = broken ? '#858c88' : setup && ['READY', 'COMPRESSION'].includes(setup.status) ? '#e7a96d' : z.kind === 'high' ? '#e46e76' : '#66c49b'
+          const broken = z.breakTime !== null, color = broken ? '#858c88' : setup && ['READY', 'COMPRESSION', 'PRE_BREAKOUT', 'IMMINENT'].includes(setup.status) ? '#e7a96d' : z.kind === 'high' ? '#e46e76' : '#66c49b'
           const left = Math.max(0, xx), focused = `${symbol}:${z.id}` === focus
           ctx.fillStyle = color + '12'; ctx.fillRect(left, upper, w - left, lower - upper)
-          line(left, yy, w, yy, color, focused ? 3 : z.score >= 70 ? 2 : 1, broken)
+          const edge = focused && setup ? setup.direction === 'LONG' ? upper : lower : yy
+          line(left, edge, w, edge, color, focused ? 3 : z.score >= 70 ? 2 : 1, broken)
           if (focused) for (const time of z.touchTimes ?? []) {
             const point = x(time)
             if (point === null || point < 0 || point > w) continue
@@ -133,7 +134,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
         const selected = focusRow ?? r?.setups.find((setup) => setup.id === focus)
         if (selected?.scenario) {
           const { invalidation, target } = selected.scenario
-          for (const [price, color, title] of [[invalidation, '#e46e76', 'Invalidation'], [target, '#66c49b', 'Next level']] as const) {
+          for (const [price, color, title] of [[invalidation, '#e46e76', 'Інвалідація'], [target, '#66c49b', 'Наступний рівень']] as const) {
             const py = price === null ? null : y(price)
             if (py !== null) { line(w * 0.6, py, w, py, color, 1, true); label(title, w * 0.6, py - 4, color) }
           }

@@ -1,6 +1,7 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
+const version = process.argv.includes('--v5') ? 'v5' : 'v4'
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'chrome' : undefined, headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
 const evidence = { javascriptErrors: [] }
@@ -31,7 +32,7 @@ try {
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
   mkdirSync('artifacts', { recursive: true })
   await expect(page.locator('.chart-loading')).toHaveCount(0, { timeout: 25000 })
-  await page.screenshot({ path: 'artifacts/v4-scanner.png' })
+  await page.screenshot({ path: `artifacts/${version}-scanner.png` })
   await page.getByRole('button', { name: 'Ліквідність', exact: true }).click()
   await page.locator('.terminal-nav select').selectOption('BTCUSDT')
   await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано', { timeout: 30000 })
@@ -47,7 +48,7 @@ try {
 finally {
   evidence.observedAt = new Date().toISOString()
   mkdirSync('docs/validation', { recursive: true })
-  writeFileSync('docs/validation/browser-live-smoke-v4.json', JSON.stringify(evidence, null, 2))
+  writeFileSync(`docs/validation/browser-live-smoke-${version}.json`, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
   await browser.close()
 }

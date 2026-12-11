@@ -87,20 +87,30 @@ export function detectPatterns(bars: Bar[], trends: Trend[], atr: number, cfg: A
   return [{ type, direction, start, end, upper: [upStart, upper.endPrice], lower: [lowStart, lower.endPrice], score: Math.round((upper.score + lower.score) / 2) }]
 }
 
-export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], level: Zone, cfg: AnalysisConfig = defaults): Compression | null {
-  const cc = cfg.model.compression
+export function compressionContext(bars: Bar[], atr: number[], pivots: Pivot[], cfg: AnalysisConfig) {
   const recent = bars.slice(-cfg.compressionWindow), a = atr.at(-1) ?? 0
-  if (recent.length < cfg.compressionWindow || !a || level.breakTime !== null) return null
-  const end = bars.length - 1, sign = level.kind === 'high' ? 1 : -1
-  const opposite = pivots.filter((p) => p.kind !== level.kind && p.index >= bars.length - cfg.compressionWindow).slice(-4)
-  const steps = opposite.slice(1).map((p, i) => sign * (p.price - opposite[i].price))
-  const rising = steps.length >= 2 && steps.every((v) => v > a * cc.minStepATR)
+  if (recent.length < cfg.compressionWindow || !a) return null
   const oldATR = mean(atr.slice(-40, -20)), atrRatio = oldATR > 0 ? mean(atr.slice(-10)) / oldATR : 1
   const oldBW = bandWidth(bars.slice(0, -20)), bbRatio = oldBW > 0 ? bandWidth(bars) / oldBW : 1
   const ranges = recent.map((b) => b.high - b.low)
   const rangeRatio = mean(ranges.slice(-10)) / (mean(ranges.slice(0, 20)) || 1)
-  const approachATR = (Math.abs(recent[0].close - level.price) - Math.abs(recent.at(-1)!.close - level.price)) / a
   const volumeRatio = mean(recent.slice(-10).map((b) => b.volume)) / (mean(recent.slice(0, 20).map((b) => b.volume)) || 1)
+  const recentPivots = pivots.filter((p) => p.index >= bars.length - cfg.compressionWindow)
+  return { recent, a, atrRatio, bbRatio, rangeRatio, volumeRatio,
+    low: Math.min(...recent.map((b) => b.low)), high: Math.max(...recent.map((b) => b.high)),
+    opposite: { high: recentPivots.filter((p) => p.kind === 'low').slice(-4), low: recentPivots.filter((p) => p.kind === 'high').slice(-4) } }
+}
+
+export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], level: Zone, cfg: AnalysisConfig = defaults,
+  context = compressionContext(bars, atr, pivots, cfg)): Compression | null {
+  if (!context || level.breakTime !== null) return null
+  const cc = cfg.model.compression
+  const { recent, a, atrRatio, bbRatio, rangeRatio, volumeRatio, low, high } = context
+  const end = bars.length - 1, sign = level.kind === 'high' ? 1 : -1
+  const opposite = context.opposite[level.kind]
+  const steps = opposite.slice(1).map((p, i) => sign * (p.price - opposite[i].price))
+  const rising = steps.length >= 2 && steps.every((v) => v > a * cc.minStepATR)
+  const approachATR = (Math.abs(recent[0].close - level.price) - Math.abs(recent.at(-1)!.close - level.price)) / a
   const depths = opposite.map((point) => Math.abs(level.price - point.price) / (atr[point.index] || a))
   const contractingPullbacks = depths.length >= 3 && depths.slice(1).every((depth, index) => depth < depths[index])
     && depths.at(-1)! < depths[0] * cc.pullbackRatio
@@ -132,7 +142,7 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   // A quiet market alone is not directional compression.
   if (!rising || !contractingPullbacks || level.touches < 2 || level.distanceATR > cfg.nearATR * 2) score = Math.min(score, cc.nondirectionalCap)
   if (gaps.length >= 2 && gaps.at(-1)! < gaps[0]) reasons.push('Shorter contact intervals')
-  return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction: sign > 0 ? 'LONG' : 'SHORT', start: recent[0].time, end: bars[end].time, low: Math.min(...recent.map((b) => b.low)), high: Math.max(...recent.map((b) => b.high)), duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons }
+  return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction: sign > 0 ? 'LONG' : 'SHORT', start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons }
 }
 
 export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults): Consolidation | null {

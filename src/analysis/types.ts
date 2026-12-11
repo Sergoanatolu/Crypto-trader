@@ -1,5 +1,5 @@
 import type { Bar } from '../levels.ts'
-export type Status = 'WATCHING' | 'FORMING' | 'APPROACHING' | 'COMPRESSION' | 'CONSOLIDATION' | 'READY' | 'BREAKOUT' | 'CONFIRMED' | 'RETEST' | 'FALSE_BREAKOUT' | 'INVALIDATED'
+export type Status = 'WATCHING' | 'FORMING' | 'APPROACHING' | 'COMPRESSION' | 'CONSOLIDATION' | 'READY' | 'PRE_BREAKOUT' | 'IMMINENT' | 'LATE' | 'BREAKOUT' | 'CONFIRMED' | 'RETEST' | 'FALSE_BREAKOUT' | 'INVALIDATED'
 export type Strategy = 'compression' | 'range' | 'retest' | 'failed' | 'trend' | 'impulse' | 'level'
 export type Direction = 'LONG' | 'SHORT'
 export type Pivot = { index: number; time: number; confirmedAt: number; price: number; kind: 'high' | 'low'; atr: number }
@@ -18,12 +18,13 @@ export type Compression = { score: number; direction: Direction; start: number; 
 export type Consolidation = { low: number; high: number; start: number; end: number; bars: number; minutes: number; widthPct: number; widthATR: number; contained?: number; highTimes?: number[]; lowTimes?: number[]; touchesHigh: number; touchesLow: number; position: number; score: number; status: Status }
 export type Factor = { name: string; value: number | null; weight: number; contribution: number }
 export type Setup = { relatedFrames?: string[]; boundaryType?: import("./hunter.ts").BoundaryType; readinessFactors?: Factor[]; confirmationFactors?: Factor[]; eventAt?: number; observedAt?: number; strategy?: Strategy; setupScore?: number; firstDetectedAt?: number; riskReasons?: string[]; structure?: Compression | null; id: string; symbol: string; frame: string; direction: Direction; formation: string; status: Status; level: Zone; levelScore: number; compressionScore: number; consolidationScore: number; breakoutScore: number; factors: Factor[]; rvol: number | null; volatilityPct: number; confirmed: boolean; signalTime: number; updatedAt: number; price: number; confluence: boolean | null; marketFacts?: import('../market/facts.ts').LiveFacts; coveragePct?: number; qualityScore?: number; confirmationScore?: number; scenario?: ReturnType<typeof import('./context.ts').scenario> }
-export type Report = { symbol: string; frame: string; asOf: number; atr: number; rvol: number | null; levels: Zone[]; trends: Trend[]; patterns: Pattern[]; compression: Compression | null; consolidation: Consolidation | null; setups: Setup[]; provisional: Setup[]; issues: string[]; bars: number }
-export type ScanMarket = { symbol: string; quoteVolume: number; change: number; price?: number; observedAt?: number; tickSize?: number }
+export type Report = { symbol: string; frame: string; asOf: number; atr: number; rvol: number | null; levels: Zone[]; trends: Trend[]; patterns: Pattern[]; compression: Compression | null; consolidation: Consolidation | null; setups: Setup[]; provisional: Setup[]; issues: string[]; bars: number; takerImbalance?: number }
+export type ScanMarket = { symbol: string; quoteVolume: number; change: number; price?: number; observedAt?: number; exchangeAt?: number; tickSize?: number }
 export type ScanRow = Setup & {
   quoteVolume: number; change: number; checkedAt: number; livePrice?: number; freshUntil?: number; marketObservedAt?: number
   sniperPolicy?: import('./radar.ts').SniperSettings; sniperRejection?: string | null
   dataQuality?: 'closed' | 'live' | 'repairing'; rejected?: string[]; hunterPolicy?: import('./hunter.ts').HunterPolicy;
-  priceSource?: 'trade' | '1m' | 'base';
+  priceSource?: import('./hotStreams.ts').PriceEvent['source'];
+  radar?: import('./preBreakout.ts').RadarObservation; tickSize?: number; takerImbalance?: number;
 }
-export type AnalysisInput = { symbol: string; frame: string; bars: Bar[]; now?: number; higherBars?: Bar[]; higherFrame?: string; benchmarkBars?: Bar[]; quoteVolume?: number; hunterPolicy?: import("./hunter.ts").HunterPolicy; higherSeries?: { frame: string; bars: Bar[] }[]; tickSize?: number }
+export type AnalysisInput = { symbol: string; frame: string; bars: Bar[]; now?: number; higherBars?: Bar[]; higherFrame?: string; benchmarkBars?: Bar[]; quoteVolume?: number; hunterPolicy?: import("./hunter.ts").HunterPolicy; higherSeries?: { frame: string; bars: Bar[] }[]; tickSize?: number; earlyTracking?: boolean; tickBuffer?: number }

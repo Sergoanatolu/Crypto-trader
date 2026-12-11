@@ -9,6 +9,8 @@ const qualityLabels: Record<string, string> = {
   stability: 'Стабільність ліквідності', duration: 'Тривалість',
   level: 'Якість рівня', structure: 'Структура', distance: 'Близькість', freeSpace: 'Вільний простір',
   closedCloses: 'Закриття за межею',
+  compression: 'Підтиснення / діапазон', proximity: 'Близькість', approach: 'Динаміка наближення',
+  contraction: 'Стиснення волатильності', flow: 'Обсяг / потік',
 }
 const riskLabels: Record<string, string> = {
   'level-quality': 'Якість рівня нижча за поріг',
@@ -21,6 +23,7 @@ const riskLabels: Record<string, string> = {
   stale: 'Дані очікують відновлення', turnover: 'Недостатній або невідомий обсяг у USDT',
   touches: 'Мало незалежних дотиків', 'out-of-range': 'Ціна за межами допустимої відстані',
   geometry: 'Недостатня точність похилої межі', readiness: 'Готовність нижча за поріг',
+  liquidity: 'Недостатня або недоступна видима ліквідність',
 }
 
 export function SetupDiagnostics({ setup }: { setup: Setup }) {
@@ -51,7 +54,7 @@ export function SetupDiagnostics({ setup }: { setup: Setup }) {
     </details>}
     {rejections.length > 0 && setup.level.breakTime === null && setup.confirmed && <ul>{rejections.map((reason) => <li key={reason}>{riskLabels[reason] ?? reason}</li>)}</ul>}
     <p>Відстань {fmt(setup.level.distancePct)}% · {fmt(setup.level.distanceATR)} ATR</p>
-    {row.priceSource && <p>Джерело перетину {row.priceSource === 'trade' ? 'Угода' : row.priceSource === '1m' ? 'Свічка 1m' : 'Поточна свічка'}</p>}
+    {row.priceSource && <p>Джерело ціни {row.priceSource === 'trade' ? 'Угода' : row.priceSource === 'ticker' ? 'Ринковий тікер' : row.priceSource === '1m' ? 'Свічка 1m' : 'Поточна свічка'}</p>}
     <p>Умовний вхід {price(scenario?.entry)}<br />
       Інвалідація {price(scenario?.invalidation)}<br />
       Наступна зона {price(scenario?.target)}<br />

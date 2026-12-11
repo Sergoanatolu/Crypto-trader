@@ -7,7 +7,7 @@ const LiquidityPanel = lazy(() => import('./LiquidityPanel').then((module) => ({
 const tabs = [['Scanner', 'Сканер'], ['Heatmap', 'Ліквідність']] as const
 const ignoreChartPrice = () => {}
 
-type Market = { symbol: string; name: string; price: string; change: number; quoteVolume?: number; tickSize?: number; pulse?: number; direction?: 'up' | 'down' }
+type Market = { symbol: string; name: string; price: string; rawPrice?: number; change: number; quoteVolume?: number; tickSize?: number; pulse?: number; exchangeAt?: number; direction?: 'up' | 'down' }
 function App() {
   const [marketData, setMarketData] = useState<Market[]>([])
   const [selected, setSelected] = useState('BTCUSDT')
@@ -51,15 +51,17 @@ function App() {
     socket.onclose = () => { if (!stopped) { setConnection('Перепідключення'); timer = setTimeout(connect, Math.min(60000, 1000 * 2 ** Math.min(attempts++, 6))) } }
 
     socket.onmessage = (event) => {
+      const receivedAt = Date.now()
       try {
-      const tickers = JSON.parse(event.data) as { s: string; c: string; P: string; q: string }[]
+      const tickers = JSON.parse(event.data) as { s: string; c: string; P: string; q: string; E?: number }[]
       const livePrices = new Map(tickers.map((ticker) => [ticker.s, ticker]))
       setMarketData((current) => current.map((market) => {
         const ticker = livePrices.get(market.symbol)
         if (!ticker || ![Number(ticker.c), Number(ticker.P), Number(ticker.q)].every(Number.isFinite) || Number(ticker.c) <= 0) return market
         const previousPrice = Number(market.price.replace(/,/g, ''))
         const nextPrice = Number(ticker.c)
-        return { ...market, quoteVolume: Number(ticker.q), price: nextPrice.toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker.P), direction: nextPrice >= previousPrice ? 'up' : 'down', pulse: Date.now() }
+        if (ticker.E && market.exchangeAt && ticker.E <= market.exchangeAt) return market
+        return { ...market, quoteVolume: Number(ticker.q), rawPrice: nextPrice, price: nextPrice.toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker.P), direction: nextPrice >= previousPrice ? 'up' : 'down', pulse: receivedAt, exchangeAt: ticker.E }
       }))
       } catch { setConnection('Invalid stream message') }
     }
@@ -70,7 +72,7 @@ function App() {
 
   const scanMarkets = useMemo(() => marketData.map((m) => ({
     symbol: m.symbol, name: m.name, quoteVolume: m.quoteVolume ?? 0, change: m.change,
-    price: Number(m.price.replace(/,/g, '')), observedAt: m.pulse, tickSize: m.tickSize,
+    price: m.rawPrice ?? Number(m.price.replace(/,/g, '')), observedAt: m.pulse, exchangeAt: m.exchangeAt, tickSize: m.tickSize,
   })), [marketData])
   return <main className="app-shell terminal-host hunter-host">
     <nav className="terminal-nav" aria-label="Crypto Trader">

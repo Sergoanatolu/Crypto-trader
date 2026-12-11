@@ -1,0 +1,127 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import type { ScanRow } from '../src/analysis/types.ts'
+import { hunterDefaults, qualifies } from '../src/analysis/hunter.ts'
+import { boundaryDistance, crossedInBars, decodeRadar, episodeId, monitorCadence, PreBreakoutMonitor, radarDefaults } from '../src/analysis/preBreakout.ts'
+import { leadInterval } from '../src/analysis/radarEvaluation.ts'
+import { summarizeRadar } from '../src/analysis/radarJournal.ts'
+
+const time = 1700001000000
+const settings = { ...hunterDefaults, freeSpace: 0, readiness: 70 }
+const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => ({
+  id: `BTCUSDT:5m:${direction}`, direction, symbol: 'BTCUSDT', frame: '5m', price: 100,
+  formation: 'horizontal', boundaryType: 'horizontal', status: 'WATCHING', volatilityPct: 0.55,
+  levelScore: 98, compressionScore: 98, consolidationScore: 0, breakoutScore: 0, factors: [], rvol: 2,
+  structure: { score: 98, direction, start: time / 1000 - 12000, end: time / 1000, low: 98, high: 101,
+    duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [] },
+  confirmed: true, signalTime: time / 1000, updatedAt: time / 1000, confluence: null, quoteVolume: 100000000,
+  change: 0, checkedAt: time, freshUntil: time + 300000, tickSize: 0.1,
+  level: { id: direction, price: 100, low: 99.75, high: 100.25, kind: direction === 'LONG' ? 'high' : 'low',
+    originalKind: direction === 'LONG' ? 'high' : 'low', createdAt: time / 1000, anchorTime: time / 1000 - 900,
+    lastTouch: time / 1000 - 300, touches: 4, reactions: 4, volumeRatio: 1, score: 98, status: 'WATCHING',
+    roleReversed: false, breakTime: null, confirmedAt: null, distancePct: 0.4, distanceATR: 0.8, frame: '5m' },
+})
+const quote = (price: number, offset: number) => ({ symbol: 'BTCUSDT', price, at: time + offset, source: 'trade' as const })
+
+for (const direction of ['LONG', 'SHORT'] as const) test(`live radar progresses, crosses and cannot rearm the same ${direction} episode`, () => {
+  const row = candidate(direction)
+  const edge = direction === 'LONG' ? row.level.high : row.level.low
+  const sign = direction === 'LONG' ? 1 : -1
+  const monitor = new PreBreakoutMonitor()
+  const q1 = quote(edge - sign * 0.4, 1000)
+  const q2 = quote(edge - sign * 0.1, 6000)
+  const q3 = quote(edge + sign * 0.02, 11000)
+  const q4 = quote(edge - sign * 0.05, 12000)
+  const first = monitor.observe(row, q1, undefined, q1.at + 3, settings, radarDefaults)!
+  assert.equal(first.observation.stage, 'PRE_BREAKOUT')
+  assert.equal(first.observation.buffer, 0.1)
+  assert.ok(first.observation.distancePct > 0 && first.observation.distanceATR > 0)
+  const second = monitor.observe(row, q2, q1, q2.at + 3, settings, radarDefaults)!
+  assert.equal(second.observation.stage, 'IMMINENT')
+  assert.equal(second.observation.insideZone, true)
+  assert.equal(qualifies({ ...row, status: 'IMMINENT', radar: second.observation, livePrice: q2.price }, settings, q2.at + 4), 'READY')
+  assert.equal(qualifies({ ...row, status: 'IMMINENT', radar: second.observation, livePrice: q2.price }, settings, q2.at + 11000), null)
+  const crossed = monitor.observe(row, q3, q2, q3.at + 3, settings, radarDefaults)!
+  assert.equal(crossed.observation.distancePct < 0, true)
+  assert.equal(crossed.observation.stage, 'CROSSED')
+  assert.equal(crossed.observation.crossingFrom, q2.at)
+  assert.equal(crossed.observation.crossedAt, q3.at)
+  const restored = new PreBreakoutMonitor()
+  restored.restore(crossed.observation, row.freshUntil!)
+  for (const item of [monitor, restored]) {
+    const returned = item.observe(row, q4, q3, q4.at, settings, radarDefaults)!
+    assert.equal(returned.visible, false)
+    assert.equal(returned.observation.stage, 'CROSSED')
+  }
+})
+
+test('gap seed, missing liquidity, old quotes and wick crossings never issue a warning', () => {
+  const row = candidate(), monitor = new PreBreakoutMonitor()
+  const current = quote(100.15, 1000)
+  assert.equal(monitor.observe(row, quote(100.15, -1), undefined, time, settings, radarDefaults), null)
+  assert.equal(monitor.observe(row, current, undefined, current.at, settings, radarDefaults, false)?.observation.stage, 'APPROACHING')
+  const illiquid = monitor.observe(row, current, undefined, current.at, settings, { ...radarDefaults, minLiquidity: 500000 })!
+  assert.ok(illiquid.observation.rejected.includes('liquidity'))
+  const wick = { time: time / 1000, open: 100, high: 101, low: 99, close: 100.14, volume: 120 }
+  assert.deepEqual(crossedInBars(row, [wick], 60), { from: time, through: time + 60000 })
+  const update = monitor.observe(row, { ...current, wick: { time, high: wick.high, low: wick.low } }, undefined, current.at, settings, radarDefaults)!
+  assert.equal(update.crossing, true)
+  assert.equal(update.outside, false)
+  assert.equal(update.visible, false)
+})
+
+test('projected boundaries use the observation timestamp and positive distance on the safe side', () => {
+  const row = candidate()
+  row.level.projection = { at: time / 1000, until: time / 1000 + 30, geometry: 80, perSecond: 0.05 }
+  assert.equal(boundaryDistance(row, 100.5, time + 5000).difference, 0)
+  assert.equal(boundaryDistance(row, 100.5, time + 10000).difference, 0.25)
+  assert.equal(new PreBreakoutMonitor().observe(row, quote(100.5, 31000), undefined, time + 31000, settings, radarDefaults), null)
+  assert.notEqual(episodeId(row), episodeId({ ...row, level: { ...row.level, createdAt: row.level.createdAt + 300 } }))
+  assert.deepEqual([4, 2, 0.75, 0.35, 0.1].map(monitorCadence), [120000, 20000, 7000, 2000, 0])
+  assert.deepEqual(leadInterval(time, time + 60000, time + 120000), { minimum: 1, maximum: 2 })
+})
+
+test('hysteresis survives small retreats and an episode records each first transition once', () => {
+  const row = candidate()
+  const monitor = new PreBreakoutMonitor()
+  const imminent = quote(100.07, 1000)
+  const retreat = quote(100.035, 5000)
+  const first = monitor.observe(row, imminent, undefined, imminent.at, settings, radarDefaults)!
+  const second = monitor.observe(row, retreat, imminent, retreat.at, settings, radarDefaults)!
+  assert.equal(first.observation.stage, 'IMMINENT')
+  assert.equal(second.observation.stage, 'IMMINENT')
+  assert.equal(second.first, false)
+  assert.equal(second.observation.firstAt, first.observation.firstAt)
+  assert.equal(decodeRadar({ ttlMs: 90000 }).ttlMs, 30000)
+})
+
+test('an outside first quote records a crossing without manufacturing an earlier warning', () => {
+  const row = candidate()
+  const monitor = new PreBreakoutMonitor()
+  const jump = quote(101.8, 1000)
+  const late = monitor.observe(row, jump, undefined, jump.at, settings, radarDefaults)!
+  assert.equal(late.crossing, true)
+  assert.equal(late.observation.stage, 'LATE')
+  assert.equal(late.observation.crossingFrom, undefined)
+  assert.equal(late.visible, false)
+  const retreat = quote(100.05, 2000)
+  assert.equal(monitor.observe(row, retreat, jump, retreat.at, settings, radarDefaults)!.visible, false)
+})
+
+test('lead journal records separate display and detection times, and censors unfinished horizons', () => {
+  const model = candidate()
+  const monitor = new PreBreakoutMonitor()
+  const event = quote(100.15, 1000)
+  const alert = monitor.observe(model, event, undefined, event.at, settings, radarDefaults)!.observation
+  const row: ScanRow = { ...model, status: 'IMMINENT', radar: alert }
+  const out = summarizeRadar([
+    { id: 'first', type: 'stage', row, observedAt: event.at },
+    { id: 'shown', type: 'display', row, observedAt: event.at + 60000 },
+    { id: 'cross', type: 'crossing', row, observedAt: event.at + 130000,
+      crossing: { from: event.at + 120000, through: event.at + 130000 } },
+  ], event.at + 190000)
+  assert.equal(out.algorithm.medianMin, 2)
+  assert.equal(out.shown.medianMin, 1)
+  assert.equal(out.shown.horizons[1].censored, 1)
+  assert.equal(out.algorithm.horizons[1].matched, 1)
+})

@@ -2,7 +2,7 @@ import type { Bar } from '../levels.ts'
 import type { ScanRow } from './types.ts'
 import { frameSeconds } from './config.ts'
 import { isPreBreakout } from './hunter.ts'
-export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '4.0.0', journalVersion: 3 }
+export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '5.0.0', journalVersion: 4 }
 export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit = 499) {
   const step = frameSeconds(frame)
   const bars = [...new Map([...previous, ...incoming].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-limit)
