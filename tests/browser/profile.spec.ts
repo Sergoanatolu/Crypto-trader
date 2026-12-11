@@ -39,6 +39,32 @@ test('profile fixed 600 pairs by two timeframes', async ({ page, context }) => {
   const gaps = await page.evaluate(() => (globalThis as unknown as { __profileGaps: number[] }).__profileGaps.sort((a, b) => a - b))
   const result = { workload: '600 synthetic symbols, 2 TF, real fixture replayed, 20ms HTTP latency, 1ms pacing; not live throughput', label: process.env.PROFILE, elapsedMs: Date.now() - start, firstResultMs: firstAt, pageTaskCpuSeconds: metrics.TaskDuration - initial.TaskDuration, pageJSHeapBytes: metrics.JSHeapUsedSize, requests, errors, uiFrameLatencyMs: responsiveness, frameGaps: { count: gaps.length, p50: gaps[Math.floor(gaps.length * .5)], p95: gaps[Math.floor(gaps.length * .95)], max: gaps.at(-1) }, progress: await page.locator('.scanner-progress').innerText() }
   mkdirSync('docs/performance', { recursive: true }); writeFileSync(`docs/performance/browser-${process.env.PROFILE}.json`, JSON.stringify(result, null, 2))
+  if (process.env.PROFILE?.startsWith('v3-final')) {
+    const diagnostics = page.locator('.scanner-diagnostics')
+    await expect(diagnostics).toHaveAttribute('data-context-ready', 'true', { timeout: 60000 })
+    await expect(diagnostics).toHaveAttribute('data-queue', '0')
+    const readyMs = Date.now() - start
+    const totalRequestsAfterContext = requests
+    const worker = page.workers().find((worker) => worker.url().startsWith('blob:'))
+    if (!worker) throw new Error('Scanner worker missing')
+    const batchStart = Date.now()
+    await worker.evaluate(({ symbols, time }) => {
+      type TestSocket = { url: string; onmessage: (e: { data: string }) => void }
+      const sockets = (globalThis as unknown as { __testSockets: TestSocket[] }).__testSockets
+      for (const symbol of symbols) {
+        const socket = sockets.find((item) => item.url.includes(symbol.toLowerCase() + '@kline_5m'))
+        socket?.onmessage({ data: JSON.stringify({ data: { s: symbol, k: {
+          i: '5m', t: time, o: '47300', h: '47500', l: '47200', c: '47450', v: '8000', V: '5000', x: true,
+        } } }) })
+      }
+    }, { symbols, time: (Math.floor(Date.now() / 300000) - 1) * 300000 })
+    await expect(diagnostics).toHaveAttribute('data-closed-updates', '600', { timeout: 15000 })
+    await expect(diagnostics).toHaveAttribute('data-queue', '0')
+    const p95Ms = Number(await diagnostics.getAttribute('data-lag-p95'))
+    const warm = { readyMs, totalRequestsAfterContext, batchSize: symbols.length, elapsedMs: Date.now() - batchStart, p95Ms }
+    writeFileSync(`docs/performance/browser-${process.env.PROFILE}-warm.json`, JSON.stringify(warm, null, 2))
+    expect(p95Ms).toBeLessThan(4000)
+  }
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
   expect(errors).toEqual([])
 })

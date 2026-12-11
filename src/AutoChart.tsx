@@ -1,3 +1,4 @@
+import type { Setup } from './analysis/types'
 import { TechnicalOverlay } from './TechnicalOverlay'
 import { MarketAnalytics } from './MarketAnalytics'
 import { fetchBars } from './marketBars'
@@ -20,7 +21,7 @@ import { defaultTimeframes, decodeTimeframes } from './timeframes'
 
 const frames = defaultTimeframes
 
-export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -340,7 +341,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
     {showMarketData && drawingApi?.identity === identity && <MarketAnalytics key={`market-${identity}`} symbol={symbol} frame={frame} api={drawingApi} onClose={() => setShowMarketData(false)} />}
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
-    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusId={focusId} />}
+    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} />}
     {drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>
 }

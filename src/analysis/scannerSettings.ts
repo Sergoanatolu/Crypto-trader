@@ -9,7 +9,7 @@ export type ScannerSettings = {
   freeSpace: number; riskReward: number; coverage: number; maxSignalAge: number; freshOnly: boolean; excluded: string; sort: 'score' | 'distance' | 'updated' | 'space'; liquidityScore: number;
 }
 export const defaultScannerSettings: ScannerSettings = { frames: ['5m'], direction: 'ALL', volume: 0, touches: 2, distance: 3, levelScore: 35, breakoutScore: 0, compressionScore: 0, formation: '', status: '', duration: 0, minVolatility: 0, maxVolatility: 100, rvol: 0, favoritesOnly: false, sound: false, notifications: false, provisional: false, config: analysisConfig, freeSpace: 0, riskReward: 0, coverage: 0, maxSignalAge: 0, freshOnly: false, excluded: '', sort: 'score', liquidityScore: 0 }
-export const statuses: Status[] = ['FORMING', 'APPROACHING', 'COMPRESSION', 'CONSOLIDATION', 'READY', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT', 'INVALIDATED']
+export const statuses: Status[] = ['WATCHING', 'FORMING', 'APPROACHING', 'COMPRESSION', 'CONSOLIDATION', 'READY', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT', 'INVALIDATED']
 export function decodeScannerSettings(value: unknown): ScannerSettings {
   if (!value || typeof value !== 'object') return defaultScannerSettings
   const saved = value as Partial<ScannerSettings>, result = { ...defaultScannerSettings }
@@ -34,7 +34,7 @@ export function decodeScannerSettings(value: unknown): ScannerSettings {
       if (typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10000) result.config[key] = n
     }
     for (const key of ['history', 'minHistory', 'atrPeriod', 'pivotRadius', 'independentBars', 'confirmCloses', 'maxAge', 'maxLevels', 'minTouches', 'compressionWindow', 'consolidationWindow', 'minConsolidationBars', 'requestSpacingMs', 'cyclePauseMs', 'staleMs'] as const) result.config[key] = Math.max(1, Math.round(result.config[key]))
-    result.config.history = Math.max(60, Math.min(1500, result.config.history))
+    result.config.history = Math.max(60, Math.min(499, result.config.history))
     result.config.minHistory = Math.min(result.config.history, Math.max(20, result.config.minHistory))
     result.config.pivotRadius = Math.min(64, Math.floor((result.config.minHistory - 1) / 2), result.config.pivotRadius)
     result.config.compressionWindow = Math.min(result.config.history, Math.max(10, result.config.compressionWindow))

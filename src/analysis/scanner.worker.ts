@@ -6,12 +6,14 @@ import { analysisConfig, type AnalysisConfig } from './config.ts'
 import type { AnalysisInput } from './types.ts'
 import type { ScanMarket } from './types.ts'
 import { runSession, type ScanCommand } from './scanSession.ts'
-type Command = { type: 'analyze' | 'replay' | 'backtest'; id: number; input: AnalysisInput; config?: AnalysisConfig; execution?: Execution; funding?: Funding[] } | ScanCommand | { type: 'stop' } | { type: 'markets'; markets: ScanMarket[] } | { type: 'facts'; facts: LiveFacts }
+type Command = { type: 'analyze' | 'replay' | 'backtest'; id: number; input: AnalysisInput; config?: AnalysisConfig; execution?: Execution; funding?: Funding[] } | ScanCommand | { type: 'stop' } | { type: 'markets'; markets: ScanMarket[] } | { type: 'facts'; facts: LiveFacts } | { type: 'sniper'; policy?: ScanCommand['sniper'] }
 let controller = new AbortController()
+let session: ScanCommand | undefined
 const liveFacts = new Map<string, LiveFacts>()
 const liveMarkets = new Map<string, ScanMarket>()
 self.onmessage = (event: MessageEvent<Command>) => {
   const command = event.data
+  if (command.type === 'sniper') { if (session) session.sniper = command.policy; return }
   if (command.type === 'facts') { liveFacts.set(command.facts.symbol, command.facts); return }
   if (command.type === 'markets') { command.markets.forEach((m) => liveMarkets.set(m.symbol, m)); return }
   if (command.type === 'analyze' || command.type === 'replay' || command.type === 'backtest') {
@@ -20,5 +22,6 @@ self.onmessage = (event: MessageEvent<Command>) => {
     return
   }
   controller.abort(); controller = new AbortController()
+  session = command.type === 'start' ? command : undefined
   if (command.type === 'start') { liveMarkets.clear(); command.markets.forEach((m) => liveMarkets.set(m.symbol, m)); void runSession(command, controller.signal, postMessage, liveMarkets, liveFacts).catch((error) => { if (error?.name !== 'AbortError') postMessage({ type: 'error', message: String(error) }) }) }
 }

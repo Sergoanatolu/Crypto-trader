@@ -1,6 +1,7 @@
 export type DepthDelta = { U: number; u: number; pu: number; b: [string, string][]; a: [string, string][]; E: number }
 export type DepthSnapshot = { lastUpdateId: number; bids: [string, string][]; asks: [string, string][] }
 export type WallEvent = { time: number; side: 'bid' | 'ask'; price: number; notional: number; action: 'appeared' | 'disappeared' | 'changed' | 'possible-move'; execution: 'unknown' }
+const maxLevelsPerSide = 6000
 export class OrderBookSync {
   bids = new Map<number, number>(); asks = new Map<number, number>()
   ready = false; lastId = 0; lastEventAt = 0
@@ -20,7 +21,12 @@ export class OrderBookSync {
     if (![delta.U, delta.u, delta.pu, delta.E].every(Number.isFinite) || !Array.isArray(delta.b) || !Array.isArray(delta.a)) throw new Error('Invalid depth delta')
     if (!this.initialized) { this.buffer.push(delta); if (this.buffer.length > 2000) throw new Error('Snapshot buffer overflow'); return }
     if (delta.u < this.lastId || (this.bridged && delta.u === this.lastId)) return
-    if (!this.bridged && !(delta.U <= this.lastId && delta.u >= this.lastId) || this.bridged && delta.pu !== this.lastId) { this.ready = false; throw new Error('Depth sequence gap; resnapshot required') }
+    const overlapsSnapshot = delta.U <= this.lastId && delta.u >= this.lastId
+    // An illiquid symbol can send its first delta strictly after the snapshot.
+    // An exact pu match also proves continuity without assuming adjacent IDs.
+    const followsSnapshot = delta.U > this.lastId && delta.pu === this.lastId
+    const contiguous = this.bridged ? delta.pu === this.lastId : overlapsSnapshot || followsSnapshot
+    if (!contiguous) { this.ready = false; throw new Error('Depth sequence gap; resnapshot required') }
     for (const [side, rows, map] of [['bid', delta.b, this.bids], ['ask', delta.a, this.asks]] as const) for (const [rawPrice, rawQuantity] of rows) {
       const price = Number(rawPrice), quantity = Number(rawQuantity), before = map.get(price) ?? 0
       if (Math.max(before, quantity) * price >= this.wallThreshold && before !== quantity) {
@@ -30,6 +36,10 @@ export class OrderBookSync {
       }
     }
     this.update(this.bids, delta.b); this.update(this.asks, delta.a)
+    if (this.bids.size > maxLevelsPerSide || this.asks.size > maxLevelsPerSide) {
+      this.ready = false
+      throw new Error('Depth cache limit; resnapshot required')
+    }
     this.lastId = delta.u; this.bridged = true; this.ready = true; this.lastEventAt = Date.now(); this.walls = this.walls.slice(-100)
     this.view()
   }

@@ -15,7 +15,7 @@ const JournalPanel = lazy(() => import('./TerminalPanels').then((module) => ({ d
 const MultiChart = lazy(() => import('./TerminalPanels').then((module) => ({ default: module.MultiChart })))
 import { LiquidityPanel } from './LiquidityPanel'
 
-type Market = { symbol: string; name: string; price: string; change: number; quoteVolume?: number; pulse?: number; direction?: 'up' | 'down' }
+type Market = { symbol: string; name: string; price: string; change: number; quoteVolume?: number; tickSize?: number; pulse?: number; direction?: 'up' | 'down' }
 function App() {
   const [favorites, setFavorites, favoritesStorageError] = useSavedState('vanta-favorites-v1', defaultFavorites, decodeFavorites)
   const [marketData, setMarketData] = useState<Market[]>([])
@@ -49,12 +49,12 @@ function App() {
       try {
         const [infoResponse, tickerResponse] = await Promise.all([fetch('https://fapi.binance.com/fapi/v1/exchangeInfo'), fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')])
         if (!infoResponse.ok || !tickerResponse.ok) throw new Error(`Binance ${infoResponse.status}/${tickerResponse.status}`)
-        const info = await infoResponse.json() as { symbols: { symbol: string; baseAsset: string; quoteAsset: string; contractType: string; status: string }[] }
+        const info = await infoResponse.json() as { symbols: { symbol: string; baseAsset: string; quoteAsset: string; contractType: string; status: string; filters?: { filterType: string; tickSize?: string }[] }[] }
         const tickers = await tickerResponse.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }[]
         const tickerMap = new Map(tickers.map((ticker) => [ticker.symbol, ticker]))
         const liveMarkets = info.symbols.filter((item) => item.quoteAsset === 'USDT' && item.contractType === 'PERPETUAL' && item.status === 'TRADING' && tickerMap.has(item.symbol) && Number(tickerMap.get(item.symbol)?.lastPrice) > 0 && Number.isFinite(Number(tickerMap.get(item.symbol)?.quoteVolume))).map((item) => {
           const ticker = tickerMap.get(item.symbol)
-          return { symbol: item.symbol, name: item.baseAsset, pulse: Date.now(), quoteVolume: Number(ticker?.quoteVolume ?? 0), price: Number(ticker?.lastPrice ?? 0).toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker?.priceChangePercent ?? 0) }
+          return { symbol: item.symbol, name: item.baseAsset, tickSize: Number(item.filters?.find((filter) => filter.filterType === 'PRICE_FILTER')?.tickSize) || undefined, pulse: Date.now(), quoteVolume: Number(ticker?.quoteVolume ?? 0), price: Number(ticker?.lastPrice ?? 0).toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker?.priceChangePercent ?? 0) }
         })
         if (!liveMarkets.length) throw new Error('No valid perpetual market data')
         if (!stopped) { setMarketData(liveMarkets); setMarketError(''); timer = setTimeout(() => { void loadMarkets() }, 600000) }
@@ -95,7 +95,7 @@ function App() {
   const filteredMarkets = useMemo(() => marketData.map((market) => ({ ...market, favorite: favorites.includes(market.symbol) })).map((market) => market.symbol === selected && chartQuote?.symbol === selected
     ? { ...market, price: formatPrice(chartQuote.price), pulse: chartQuote.pulse, direction: chartQuote.direction }
     : market).filter((market) => mode !== 'Favorites' || market.favorite).filter((market) => `${market.symbol} ${market.name}`.toLowerCase().includes(query.toLowerCase())).sort((first, second) => Number(second.favorite) - Number(first.favorite)), [marketData, query, selected, chartQuote, favorites, mode])
-  const scanMarkets = useMemo(() => marketData.map((m) => ({ symbol: m.symbol, quoteVolume: m.quoteVolume ?? 0, change: m.change, price: Number(m.price.replace(/,/g, '')), observedAt: m.pulse })), [marketData])
+  const scanMarkets = useMemo(() => marketData.map((m) => ({ symbol: m.symbol, quoteVolume: m.quoteVolume ?? 0, change: m.change, price: Number(m.price.replace(/,/g, '')), observedAt: m.pulse, tickSize: m.tickSize })), [marketData])
   const toggleFavorite = (symbol: string) => setFavorites((current) => current.includes(symbol) ? current.filter((item) => item !== symbol) : [...current, symbol])
   const marketRowHeight = 55
   const marketStart = Math.min(Math.max(0, filteredMarkets.length - 1), Math.max(0, Math.floor(marketScroll / marketRowHeight) - 3))
@@ -153,7 +153,7 @@ function App() {
         </aside>
         <section className={`content${scannerOpen ? ' scanner-open' : ''}`}>
           <BreakoutScanner markets={scanMarkets} favorites={favorites} mode={mode} visible={scannerOpen} onSelect={handleSetup} onRows={handleRows} />
-          <div className="chart-panel tradingview-panel"><AutoChart key={`${selected}-${chartSetup?.frame ?? "manual"}`} symbol={selected} onPrice={handleChartPrice} initialFrame={chartSetup?.frame} focusId={chartSetup?.id} /></div>
+          <div className="chart-panel tradingview-panel"><AutoChart key={`${selected}-${chartSetup?.frame ?? "manual"}`} symbol={selected} onPrice={handleChartPrice} initialFrame={chartSetup?.frame} focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} /></div>
         </section>
       </section>
     </main>

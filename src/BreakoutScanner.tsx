@@ -1,21 +1,25 @@
+import { beforeBreakout, decodeSniper, fresh, sniperDefaults, sniperStages } from './analysis/radar'
+import { RadarControls, type RadarMode } from './RadarControls'
 import { capturedFacts, type LiveFacts } from './market/facts'
 import type { SignalOutcome } from './analysis/outcomes'
 import { SetupDiagnostics } from './SetupDiagnostics'
 import { Presets } from './ScannerExtras'
-import { SignalLedger, appendRecords, type SignalSnapshot, type SignalEvent } from './analysis/journal'
+import { SignalLedger, appendRecords, readRecords, type SignalSnapshot, type SignalEvent } from './analysis/journal'
 import { topSetups } from './analysis/runtime'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSavedState } from './useSavedState'
 import { defaultScannerSettings, decodeScannerSettings, matchesFilters, statuses, inScannerMode } from './analysis/scannerSettings'
 import type { ScannerSettings, ScannerMode } from './analysis/scannerSettings'
 import type { ScanMarket, ScanRow } from './analysis/types'
-import { scanFrames, analysisConfig, factorLabels, extraFactorLabels } from './analysis/config'
+import { scanFrames, factorLabels, extraFactorLabels } from './analysis/config'
 import { fetchBars } from './marketBars'
 import { formatPrice } from './prices'
 
-type Progress = { processingLagMs?: number; activeHTTP?: number; requests?: number; computeMs?: number; coveredPairs?: number; totalPairs?: number; streamConnected?: number; streamTotal?: number; cacheEntries?: number; elapsedMs?: number; completed: number; total: number; failed: number; cycle: number; at: number; symbol: string; frame: string }
+type Progress = { closedUpdates?: number; contextReady?: boolean; bootstrapMs?: number | null; lagP50?: number; lagP95?: number; queue?: number; processingLagMs?: number; activeHTTP?: number; requests?: number; computeMs?: number; coveredPairs?: number; totalPairs?: number; streamConnected?: number; streamTotal?: number; cacheEntries?: number; elapsedMs?: number; completed: number; total: number; failed: number; cycle: number; at: number; symbol: string; frame: string }
 type Entry = { consolidationBars: number; rows: ScanRow[] }
 export function BreakoutScanner({ markets, favorites, mode, visible, onSelect, onRows }: { markets: ScanMarket[]; favorites: string[]; mode: ScannerMode; visible: boolean; onSelect: (row: ScanRow) => void; onRows: (rows: ScanRow[]) => void }) {
+  const [radar, setRadar] = useSavedState<RadarMode>('breakout-v3-mode', 'all', (v) => v === 'early' || v === 'sniper' ? v : 'all')
+  const [sniper, setSniper] = useSavedState('breakout-v3-sniper', sniperDefaults, decodeSniper)
   const [settings, setSettings, storageError] = useSavedState('vanta-scanner-v2', defaultScannerSettings, decodeScannerSettings)
   const [expanded, setExpanded] = useState(false)
   useEffect(() => { if (!expanded) return; const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setExpanded(false) }; window.addEventListener('keydown', close); return () => window.removeEventListener('keydown', close) }, [expanded])
@@ -24,12 +28,12 @@ export function BreakoutScanner({ markets, favorites, mode, visible, onSelect, o
   const [progress, setProgress] = useState<Progress | null>(null), [error, setError] = useState('')
   const [cooldown, setCooldown] = useState(0), [now, setNow] = useState(Date.now)
   const [alerts, setAlerts] = useState<ScanRow[]>([]), [scroll, setScroll] = useState(0)
-  const worker = useRef<Worker | null>(null), latest = useRef({ markets, favorites, settings })
+  const worker = useRef<Worker | null>(null), latest = useRef({ markets, favorites, settings, radar, sniper })
   const audio = useRef<AudioContext | null>(null)
   const [replaying, setReplaying] = useState(false), [replayMessage, setReplayMessage] = useState('')
   const [grouped, setGrouped] = useSavedState('vanta-grouped-v1', true, (v) => typeof v === 'boolean' ? v : true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  useEffect(() => { latest.current = { markets, favorites, settings } }, [markets, favorites, settings])
+  useEffect(() => { latest.current = { markets, favorites, settings, radar, sniper } }, [markets, favorites, settings, radar, sniper])
   const update = <K extends keyof ScannerSettings>(key: K, value: ScannerSettings[K]) => setSettings((s) => ({ ...s, [key]: value }))
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 10000)
@@ -72,16 +76,46 @@ export function BreakoutScanner({ markets, favorites, mode, visible, onSelect, o
   }, [])
   useEffect(() => { worker.current?.postMessage({ type: 'markets', markets }) }, [markets])
   const marketKey = markets.map((m) => m.symbol).sort().join(',')
-  const configKey = JSON.stringify(settings.config), frameKey = settings.frames.join(',')
+  const scannerConfig = radar === 'sniper' ? { ...settings.config, confirmRVOL: sniper.breakoutConfirmationRVOL } : settings.config
+  const configKey = JSON.stringify(scannerConfig), frameKey = settings.frames.join(',')
   useEffect(() => {
     if (!running || !latest.current.markets.length) { worker.current?.postMessage({ type: 'stop' }); return }
     setEntries({}); setProgress(null); setError(''); setCooldown(0)
-    worker.current?.postMessage({ type: 'start', markets: latest.current.markets, favorites: latest.current.favorites, frames: latest.current.settings.frames, config: latest.current.settings.config })
-    return () => worker.current?.postMessage({ type: 'stop' })
+    let cancelled = false
+    const start = (events: SignalEvent[] = [], snapshots: SignalSnapshot[] = [], outcomes: SignalOutcome[] = []) => {
+      if (cancelled) return
+      worker.current?.postMessage({ type: 'start', markets: latest.current.markets, favorites: latest.current.favorites,
+        frames: latest.current.settings.frames, config: JSON.parse(configKey), sniper: latest.current.radar === 'sniper' ? latest.current.sniper : undefined, journal: { events, snapshots, outcomes } })
+    }
+    void Promise.all([readRecords<SignalEvent>('events', 5000), readRecords<SignalSnapshot>('signals', 5000),
+      readRecords<SignalOutcome>('outcomes', 5000)])
+      .then(([events, snapshots, outcomes]) => start(events, snapshots, outcomes))
+      .catch((error) => { if (!cancelled) { setError(String(error)); start() } })
+    return () => { cancelled = true; worker.current?.postMessage({ type: 'stop' }) }
+
   }, [running, marketKey, configKey, frameKey])
+  useEffect(() => { worker.current?.postMessage({ type: 'sniper', policy: radar === 'sniper' ? sniper : undefined }) }, [radar, sniper])
   const marketMap = useMemo(() => new Map(markets.map((m) => [m.symbol, m])), [markets])
   const allRows = useMemo(() => Object.values(entries).flatMap((entry) => entry.rows.map((row) => ({ ...row, livePrice: marketMap.get(row.symbol)?.price, level: { ...row.level, distancePct: marketMap.get(row.symbol)?.price ? Math.abs(marketMap.get(row.symbol)!.price! - row.level.price) / marketMap.get(row.symbol)!.price! * 100 : row.level.distancePct }, quoteVolume: marketMap.get(row.symbol)?.quoteVolume ?? row.quoteVolume, change: marketMap.get(row.symbol)?.change ?? row.change }))), [entries, marketMap])
-  const rows = useMemo(() => topSetups(allRows.filter((row) => settings.frames.includes(row.frame) && row.confirmed !== settings.provisional && matchesFilters(row, settings, favorites, entries[`${row.symbol}:${row.frame}`]?.consolidationBars) && inScannerMode(row, mode, favorites)), grouped).sort((a, b) => settings.sort === 'distance' ? a.level.distancePct - b.level.distancePct : settings.sort === 'updated' ? b.updatedAt - a.updatedAt : settings.sort === 'space' ? (b.scenario?.freeSpacePct ?? -1) - (a.scenario?.freeSpacePct ?? -1) : b.breakoutScore - a.breakoutScore || a.level.distancePct - b.level.distancePct), [allRows, settings, favorites, entries, mode, grouped])
+  const baseRows = useMemo(() => allRows.filter((row) => settings.frames.includes(row.frame)
+    && (radar === 'all' ? row.confirmed !== settings.provisional : row.confirmed)
+    && matchesFilters(row, radar === 'all' ? settings : {
+      ...settings, rvol: 0,
+      ...(radar === 'sniper' ? { volume: 0, touches: 0, distance: Infinity, levelScore: 0, compressionScore: 0, freeSpace: 0, freshOnly: false } : {}),
+    }, favorites, entries[`${row.symbol}:${row.frame}`]?.consolidationBars)
+    && (radar !== 'all' || inScannerMode(row, mode, favorites))), [allRows, settings, favorites, entries, mode, radar])
+  const sniperResult = useMemo(() => radar === 'sniper' ? sniperStages(baseRows, sniper, now) : null, [baseRows, sniper, radar, now])
+  const staleCount = useMemo(() => allRows.filter((row) => row.confirmed && !fresh(row, now)).length, [allRows, now])
+  const rows = useMemo(() => {
+    const candidates = sniperResult?.rows ?? (radar === 'early' ? baseRows.filter((row) => fresh(row, now) && beforeBreakout(row)) : baseRows)
+    return topSetups(candidates, grouped, radar !== 'all').sort((a, b) => {
+      if (settings.sort === 'distance') return a.level.distancePct - b.level.distancePct
+      if (settings.sort === 'updated') return b.updatedAt - a.updatedAt
+      if (settings.sort === 'space') return (b.scenario?.freeSpacePct ?? -1) - (a.scenario?.freeSpacePct ?? -1)
+      return radar === 'all' ? b.breakoutScore - a.breakoutScore
+        : (b.setupScore ?? 0) - (a.setupScore ?? 0) || (b.coveragePct ?? 0) - (a.coveragePct ?? 0)
+    })
+  }, [baseRows, radar, now, sniperResult, grouped, settings.sort])
   useEffect(() => { onRows(rows) }, [rows, onRows])
   const selected = allRows.find((row) => row.id === selectedId && row.confirmed !== settings.provisional)
   const choose = (row: ScanRow) => { setSelectedId(row.id); onSelect(row) }
@@ -108,7 +142,8 @@ export function BreakoutScanner({ markets, favorites, mode, visible, onSelect, o
   return <section className={`breakout-workspace${expanded ? ' scanner-expanded' : ''}`} hidden={!visible} aria-label="Сканер пробоїв">
     <button className="setup-group-toggle" aria-pressed={grouped} onClick={() => setGrouped((v) => !v)}>{grouped ? 'Найкращі сетапи · показати всі' : 'Усі ситуації · згрупувати'}</button>
     <button className="scanner-expand" aria-label={expanded ? 'Згорнути сканер' : 'Розгорнути сканер'} onClick={() => setExpanded((v) => !v)}>{expanded ? 'Згорнути' : 'Розгорнути'}</button>
-    {progress && <div className="scanner-diagnostics" data-processing-lag={progress.processingLagMs ?? 0}>Охоплення {progress.coveredPairs ?? 0}/{progress.totalPairs ?? markets.length} пар · REST {progress.requests ?? 'N/A'} · обчислення {progress.computeMs?.toFixed(0) ?? 'N/A'} мс · кеш {progress.cacheEntries ?? 0} · WS {progress.streamConnected ?? 0}/{progress.streamTotal ?? 0} · затримка обробки {progress.processingLagMs ?? 'N/A'} мс · {((progress.elapsedMs ?? 0) / 1000).toFixed(0)} с</div>}
+    {progress && <div className="scanner-diagnostics" data-processing-lag={progress.processingLagMs ?? 0} data-lag-p95={progress.lagP95} data-queue={progress.queue} data-closed-updates={progress.closedUpdates} data-context-ready={progress.contextReady}>Охоплення {progress.coveredPairs ?? 0}/{progress.totalPairs ?? markets.length} пар · REST {progress.requests ?? 'N/A'} · обчислення {progress.computeMs?.toFixed(0) ?? 'N/A'} мс · кеш {progress.cacheEntries ?? 0} · Stale {staleCount} / {allRows.filter((row) => row.confirmed).length} | Bootstrap {progress.bootstrapMs == null ? "N/A" : (progress.bootstrapMs / 1000).toFixed(1) + " s"} | p50/p95 {progress.lagP50 ?? "N/A"}/{progress.lagP95 ?? "N/A"} ms | queue {progress.queue ?? 0} | WS {progress.streamConnected ?? 0}/{progress.streamTotal ?? 0} · затримка обробки {progress.processingLagMs ?? 'N/A'} мс · {((progress.elapsedMs ?? 0) / 1000).toFixed(0)} с</div>}
+    <RadarControls mode={radar} onMode={setRadar} settings={sniper} onSettings={setSniper} counts={sniperResult?.counts ?? []} rejected={[...(sniperResult?.rejected ?? [])].slice(0, 12).map(([id, reason]) => ({ id, reason }))} />
     <header className="scanner-heading"><strong>Сканер пробоїв</strong><span>{markets.length} пар · {settings.frames.join(' / ')}</span><button onClick={() => { if (!running && settings.sound) { audio.current ??= new AudioContext(); void audio.current.resume() } setRunning((v) => !v) }} disabled={!markets.length}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button><button aria-expanded={editing} onClick={() => setEditing((v) => !v)}>Налаштування</button></header>
     <div className="scanner-progress" role="status">{running ? cooldown > now ? `Ліміт Binance. Пауза до ${new Date(cooldown).toLocaleTimeString('uk-UA')}` : progress ? `${progress.completed}/${progress.total} · цикл ${progress.cycle + 1} · помилок ${progress.failed} · ${progress.symbol} ${progress.frame}` : 'Початкове завантаження…' : 'Сканування зупинено'} · {rows.length} ситуацій {progress && `· ${new Date(progress.at).toLocaleTimeString('uk-UA')}`}<span>Оцінка — евристика, не ймовірність.</span></div>
     {error && <p className="scanner-error" role="status">Остання помилка: {error}</p>}
@@ -128,13 +163,37 @@ export function BreakoutScanner({ markets, favorites, mode, visible, onSelect, o
         <label>Формація<select value={settings.formation} onChange={(e) => update('formation', e.target.value)}><option value="">Усі</option>{['Горизонтальний', 'Похилий', 'Підтиснення', 'Консолідація', 'трикутник', 'канал', 'клин', 'прапор'].map((p) => <option key={p}>{p}</option>)}</select></label>
       </div>
       <div className="scanner-checks"><label><input type="checkbox" checked={settings.favoritesOnly} onChange={(e) => update('favoritesOnly', e.target.checked)} />Лише обрані</label><label><input type="checkbox" checked={settings.provisional} onChange={(e) => update('provisional', e.target.checked)} />Попередні, незакрита свічка</label><label><input type="checkbox" checked={settings.notifications} onChange={(e) => update('notifications', e.target.checked)} />Нові сигнали</label><label><input type="checkbox" checked={settings.sound} onChange={(e) => { update('sound', e.target.checked); if (e.target.checked) { audio.current ??= new AudioContext(); void audio.current.resume() } }} />Звук</label></div>
-      <details><summary>Математичні параметри та ваги</summary><div className="scanner-filter-grid">{(['pivotRadius', 'zoneATR', 'independentBars', 'reactionATR', 'breakATR', 'confirmCloses', 'confirmRVOL', 'nearATR', 'maxAge', 'minLevelScore', 'minTouches', 'compressionWindow', 'consolidationWindow', 'maxRangeATR', 'compressionThreshold', 'readyScore', 'trendToleranceATR', 'maxTrendViolations'] as const).map((key) => <label key={key}>{key}<input type="number" min="0.01" step="0.1" value={settings.config[key]} onChange={(e) => { const value = Number(e.target.value); if (value > 0) update('config', { ...settings.config, [key]: ['pivotRadius', 'independentBars', 'confirmCloses', 'maxAge', 'minTouches', 'compressionWindow', 'consolidationWindow'].includes(key) ? Math.max(1, Math.round(value)) : value }) }} /></label>)}{Object.entries(settings.config.weights).map(([key, value]) => <label key={key}>{key}, вага<input type="number" min="0" max="100" value={value} onChange={(e) => update('config', { ...settings.config, weights: { ...settings.config.weights, [key]: Math.max(0, Math.min(100, Number(e.target.value))) } })} /></label>)}</div></details>
-      <button onClick={() => setSettings(defaultScannerSettings)}>Скинути налаштування</button><small>Повний цикл ≈ {Math.ceil(markets.length * settings.frames.length * 1.6 / 60)} хв на холодному кеші. Ціни оновлюються потоком; оцінки — за закритими свічками після перевірки пари. Фільтри змінюють показ результатів, усі пари продовжують перевірятися.</small>
+      <details><summary>Математичні параметри та ваги</summary><div className="scanner-filter-grid">{(['pivotRadius', 'zoneATR', 'touchDepartureATR', 'independentBars', 'reactionATR', 'breakATR', 'confirmCloses', 'confirmRVOL', 'nearATR', 'maxAge', 'minLevelScore', 'minTouches', 'compressionWindow', 'consolidationWindow', 'maxRangeATR', 'compressionThreshold', 'readyScore', 'trendToleranceATR', 'maxTrendViolations'] as const).map((key) => <label key={key}>{key}<input type="number" min="0.01" step="0.1" value={settings.config[key]} onChange={(e) => { const value = Number(e.target.value); if (value > 0) update('config', { ...settings.config, [key]: ['pivotRadius', 'independentBars', 'confirmCloses', 'maxAge', 'minTouches', 'compressionWindow', 'consolidationWindow'].includes(key) ? Math.max(1, Math.round(value)) : value }) }} /></label>)}{Object.entries(settings.config.weights).map(([key, value]) => <label key={key}>{key}, вага<input type="number" min="0" max="100" value={value} onChange={(e) => update('config', { ...settings.config, weights: { ...settings.config.weights, [key]: Math.max(0, Math.min(100, Number(e.target.value))) } })} /></label>)}</div></details>
+      <button onClick={() => setSettings(defaultScannerSettings)}>Скинути налаштування</button><small>Повний цикл ≈ {Math.ceil(markets.length * settings.frames.length * settings.config.requestSpacingMs / 60000)} хв на холодному кеші. Ціни оновлюються потоком; оцінки — за закритими свічками після перевірки пари. Фільтри змінюють показ результатів, усі пари продовжують перевірятися.</small>
     </div>}
     <div className="scanner-body"><div className="scanner-table-scroll" onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
-      <div className="scanner-table-head scanner-table-row"><span>Монета / ТФ</span><span>Ціна / 24г</span><span>Формація / статус</span><span>Напрямок</span><span>Рівень / %</span><span>Дотики / L</span><span>C / Range / B</span><span>Обсяг / час</span></div>
+      <div className="scanner-table-head scanner-table-row">
+        <span>Монета / ТФ</span><span>Ціна / 24г</span><span>Формація / статус</span><span>Напрямок</span>
+        <span>Рівень / % / ATR</span><span>Дотики / бал</span>
+        <span>{radar === 'all' ? 'Підт. / діап. / пробій' : 'Підт. / діап. / сетап'}</span><span>Обсяг / виявлено</span>
+      </div>
       {!rows.length && <p className="scanner-empty">{running ? 'Очікування результатів за вибраними фільтрами…' : 'Запустіть сканування. Використовуються лише реальні OHLCV Binance.'}</p>}
-      <div style={{ height: rows.length * rowHeight, position: 'relative', minWidth: 900 }}>{rows.slice(start, end).map((row, i) => <button key={`${row.id}:${row.confirmed}`} className={`scanner-table-row ${selectedId === row.id ? 'chosen' : ''} ${now > (row.freshUntil ?? row.checkedAt + analysisConfig.staleMs) ? 'stale' : ''}`} style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }} onClick={() => choose(row)}><span><b>{row.symbol}</b><small>{row.frame} · {row.confirmed ? 'Закрита' : 'Попередній'}</small></span><span>{formatPrice(row.livePrice ?? row.price)}<small>{row.change.toFixed(2)}%</small></span><span>{row.formation}<small>{row.status}</small></span><span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span><span>{formatPrice(row.level.price)}<small>{row.level.distancePct.toFixed(2)}%</small></span><span>{row.level.touches} / {row.levelScore}</span><span>{row.compressionScore} / {row.consolidationScore} / <b>{row.breakoutScore}</b></span><span>{(row.quoteVolume / 1e6).toFixed(1)} млн<small>{new Date(row.checkedAt).toLocaleTimeString('uk-UA')}{now > (row.freshUntil ?? row.checkedAt + analysisConfig.staleMs) ? ' · застаріло' : ''}</small></span></button>)}</div>
+      <div style={{ height: rows.length * rowHeight, position: 'relative', minWidth: 900 }}>
+        {rows.slice(start, end).map((row, i) => {
+          const isFresh = fresh(row, now)
+          return <button key={`${row.id}:${row.confirmed}`}
+            className={`scanner-table-row ${selectedId === row.id ? 'chosen' : ''} ${isFresh ? '' : 'stale'}`}
+            style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }} onClick={() => choose(row)}>
+            <span><b>{row.symbol}</b><small>{row.relatedFrames?.join('/') ?? row.frame} · {row.confirmed ? 'Закрита' : 'Попередній'}</small></span>
+            <span>{formatPrice(row.livePrice ?? row.price)}<small>{row.change.toFixed(2)}%</small></span>
+            <span>{row.formation}<small>{row.status}</small></span>
+            <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span>
+            <span title={`${formatPrice(row.level.low)} – ${formatPrice(row.level.high)}`}>{formatPrice(row.level.price)}
+              <small>{row.level.distancePct.toFixed(2)}% · {row.level.distanceATR.toFixed(2)} ATR</small>
+            </span>
+            <span>{row.level.touches} / {row.levelScore}</span>
+            <span>{row.compressionScore} / {row.consolidationScore} / <b>{radar === 'all' ? row.breakoutScore : row.setupScore ?? 'N/A'}</b>
+              {radar !== 'all' && <small>RVOL {row.rvol?.toFixed(2) ?? 'N/A'} · простір {row.scenario?.freeSpacePct?.toFixed(2) ?? 'N/A'}%</small>}
+            </span>
+            <span>{(row.quoteVolume / 1e6).toFixed(1)} млн<small>{new Date((row.firstDetectedAt ?? row.updatedAt) * 1000).toLocaleTimeString('uk-UA')}{isFresh ? '' : ' · застаріло'}</small></span>
+          </button>
+        })}
+      </div>
     </div>{selected && <aside className="scanner-detail"><button onClick={() => setSelectedId(null)} aria-label="Згорнути деталі">×</button><strong>{selected.symbol} · {selected.frame} · {selected.breakoutScore}/100</strong><p>{selected.status} · {selected.formation} · {selected.direction}</p>{selected.factors.map((factor) => <div className="score-factor" key={factor.name}><span>{factorLabels[factor.name] ?? extraFactorLabels[factor.name] ?? factor.name} ({factor.weight.toFixed(0)}%)</span><b>{factor.value === null ? 'Немає даних' : `${factor.value.toFixed(0)} → +${factor.contribution.toFixed(1)}`}</b></div>)}<SetupDiagnostics setup={selected} /><p>RVOL {selected.rvol?.toFixed(2) ?? 'N/A'} · ATR {selected.volatilityPct.toFixed(3)}%</p><button disabled={replaying} onClick={() => { void exportReplay() }}>{replaying ? 'Відтворення…' : 'Replay → JSON'}</button><p role="status">{replayMessage}</p></aside>}</div>
     {!!alerts.length && <div className="scanner-notices" role="status">Новий сигнал: {alerts[0].symbol} {alerts[0].frame} · {alerts[0].status}<button onClick={() => setAlerts([])}>Очистити</button></div>}
   </section>

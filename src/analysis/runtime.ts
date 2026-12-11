@@ -1,20 +1,36 @@
 import type { Bar } from '../levels.ts'
 import type { ScanRow } from './types.ts'
 import { frameSeconds } from './config.ts'
-export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '2.0.0', journalVersion: 3 }
+export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '3.0.0', journalVersion: 3 }
 export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit = 499) {
+  const step = frameSeconds(frame)
   const bars = [...new Map([...previous, ...incoming].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-limit)
-  const gap = bars.some((b, i) => i > 0 && b.time - bars[i - 1].time !== frameSeconds(frame))
+  const gap = bars.some((b, i) => i > 0 && b.time - bars[i - 1].time !== step)
   return { bars, gap }
 }
 export function signalKey(row: Pick<ScanRow, 'symbol' | 'frame' | 'direction' | 'level'>) { return `${row.symbol}:${row.frame}:${row.direction}:${row.level.id}` }
-export function topSetups(rows: ScanRow[], grouped = true) {
-  const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()].sort((a, b) => b.breakoutScore - a.breakoutScore)
+export function topSetups(rows: ScanRow[], grouped = true, related = false) {
+  const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()].sort((a, b) => related ? (b.setupScore ?? 0) - (a.setupScore ?? 0) || (b.coveragePct ?? 0) - (a.coveragePct ?? 0) : b.breakoutScore - a.breakoutScore)
   if (!grouped) return ranked
   const groups: ScanRow[] = []
+  const byMarket = new Map<string, ScanRow[]>()
   for (const row of ranked) {
-    if (groups.some((other) => other.symbol === row.symbol && other.frame === row.frame && other.direction === row.direction && other.confirmed === row.confirmed && Math.max(other.level.low, row.level.low) <= Math.min(other.level.high, row.level.high))) continue
-    groups.push(row)
+    const key = `${row.symbol}:${row.direction}:${row.confirmed}`
+    const bucket = byMarket.get(key) ?? []
+    const match = bucket.find((other) => {
+      const overlap = Math.max(other.level.low, row.level.low) <= Math.min(other.level.high, row.level.high)
+      if (!overlap) return false
+      if (other.frame === row.frame) return true
+      const larger = Math.max(frameSeconds(other.frame), frameSeconds(row.frame))
+      const smaller = Math.min(frameSeconds(other.frame), frameSeconds(row.frame))
+      return related && larger / smaller <= 6 && Math.abs(other.updatedAt - row.updatedAt) <= larger
+    })
+    if (match) {
+      if (match.frame !== row.frame) match.relatedFrames = [...new Set([...(match.relatedFrames ?? [match.frame]), row.frame])]
+      continue
+    }
+    const representative = { ...row }
+    bucket.push(representative); byMarket.set(key, bucket); groups.push(representative)
   }
   return groups
 }
@@ -45,6 +61,7 @@ export class KlineStreams {
     const names = keys.map((key) => { const [s, f] = key.split(':'); return `${s.toLowerCase()}@kline_${f.toLowerCase()}` }).join('/')
     const socket = new WebSocket(`wss://fstream.binance.com/market/stream?streams=${names}`)
     this.sockets.push(socket)
+    const subscriptions = new Set(keys)
     const state = (repairKeys?: string[]) => this.onState({ connected: this.connected.size, total: Math.ceil(Math.min(this.keys.length, runtimeConfig.maxStreams) / runtimeConfig.streamBatch), streams: Math.min(this.keys.length, runtimeConfig.maxStreams), at: Date.now(), repairKeys })
     socket.onopen = () => { this.connected.add(id); state(attempt > 0 ? keys : undefined) }
     socket.onmessage = ({ data }) => {
@@ -54,9 +71,10 @@ export class KlineStreams {
         if (!k || !item.s) return
         const frame = String(k.i).endsWith('h') ? String(k.i).replace('h', 'H') : String(k.i).endsWith('d') ? String(k.i).replace('d', 'D') : String(k.i).endsWith('w') ? String(k.i).replace('w', 'W') : String(k.i)
         const key = `${item.s}:${frame}`
-        if (!keys.includes(key)) return
+        if (!subscriptions.has(key)) return
+        const bar = parseKline([k.t, k.o, k.h, k.l, k.c, k.v, null, null, null, k.V])
         this.receivedAt.set(key, Date.now())
-        this.onBar(key, parseKline([k.t, k.o, k.h, k.l, k.c, k.v, null, null, null, k.V]), k.x === true)
+        this.onBar(key, bar, k.x === true)
       } catch { /* Invalid frames do not update a valid candle snapshot. */ }
     }
     socket.onerror = () => socket.close()

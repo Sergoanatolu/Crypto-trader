@@ -1,11 +1,11 @@
 import type { Bar } from '../levels.ts'
 import type { Setup, Zone } from './types.ts'
 export const contextConfig = { feeBps: 5, slippageBps: 3, stopBufferATR: 0.25, entryBufferATR: 0.25, atrTargets: [1, 2, 3], correlationWindow: 60 }
-export function scenario(setup: Setup, levels: Zone[], cfg = contextConfig) {
+export function scenario(setup: Setup, levels: Zone[], cfg = contextConfig, entryBufferATR = cfg.entryBufferATR) {
   const atr = setup.price * setup.volatilityPct / 100, sign = setup.direction === 'LONG' ? 1 : -1
-  const entry = (sign > 0 ? setup.level.high : setup.level.low) + sign * cfg.entryBufferATR * atr
+  const entry = (sign > 0 ? setup.level.high : setup.level.low) + sign * entryBufferATR * atr
   const invalidation = (sign > 0 ? setup.level.low : setup.level.high) - sign * cfg.stopBufferATR * atr
-  const next = levels.filter((z) => z.id !== setup.level.id && z.status !== 'INVALIDATED' && (sign > 0 ? z.kind === 'high' && z.low > entry : z.kind === 'low' && z.high < entry)).sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry))[0]
+  const next = levels.filter((z) => z.id !== setup.level.id && z.status !== 'INVALIDATED' && z.status !== 'FALSE_BREAKOUT' && z.touches >= 2 && z.score >= 35 && (sign > 0 ? z.kind === 'high' && z.low > entry : z.kind === 'low' && z.high < entry)).sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry))[0]
   const target = next ? sign > 0 ? next.low : next.high : null
   const cost = entry * 2 * (cfg.feeBps + cfg.slippageBps) / 10000
   const risk = sign * (entry - invalidation) + cost, reward = target === null ? null : sign * (target - entry) - cost

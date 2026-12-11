@@ -21,9 +21,9 @@ export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: Ana
       const touches = sample.filter((p, i) => Math.abs(p.price - at(p.index)) <= a * cfg.trendToleranceATR && (i === 0 || p.index - sample[i - 1].index >= cfg.independentBars))
       if (touches.length < 2 || touches.at(-1)!.index - touches[0].index < tq.minSpan || end - touches.at(-1)!.index > tq.maxAge) continue
       const from = touches[0].index
-      const violations = bars.slice(from).filter((bar, offset) => (kind === 'high' ? bar.close - at(from + offset) : at(from + offset) - bar.close) > a * cfg.trendToleranceATR).length
+      const violations = bars.slice(from).filter((bar, offset) => (kind === 'high' ? Math.max(bar.open, bar.close) - at(from + offset) : at(from + offset) - Math.min(bar.open, bar.close)) > a * cfg.trendToleranceATR).length
       if (violations / (end - from + 1) > cfg.maxTrendViolations || at(end) <= 0) continue
-      candidates.push({ id: `${kind}:${touches[0].time}`, kind, from: bars[from].time, to: bars[end].time, availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + (bars[1].time - bars[0].time), startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, violations, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)) })
+      candidates.push({ id: `${kind}:${touches[0].time}`, kind, from: bars[from].time, to: bars[end].time, availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + (bars[1].time - bars[0].time), startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, violations, geometry: Math.max(0, 1 - violations / (end - from + 1) - mean(touches.map((p) => Math.abs(p.price - at(p.index)) / (a * cfg.trendToleranceATR)))) * 100, ageBars: end - touches.at(-1)!.index, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)) })
     }
     const best = candidates.sort((x, y) => y.score - x.score)[0]
     if (best) result.push(best)
@@ -74,20 +74,38 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   const rangeRatio = mean(ranges.slice(-10)) / (mean(ranges.slice(0, 20)) || 1)
   const approachATR = (Math.abs(recent[0].close - level.price) - Math.abs(recent.at(-1)!.close - level.price)) / a
   const volumeRatio = mean(recent.slice(-10).map((b) => b.volume)) / (mean(recent.slice(0, 20).map((b) => b.volume)) || 1)
-  const contractingPullbacks = opposite.length >= 3 && Math.abs(level.price - opposite.at(-1)!.price) < Math.abs(level.price - opposite[0].price) * cc.pullbackRatio
+  const depths = opposite.map((point) => Math.abs(level.price - point.price) / (atr[point.index] || a))
+  const contractingPullbacks = depths.length >= 3 && depths.slice(1).every((depth, index) => depth < depths[index])
+    && depths.at(-1)! < depths[0] * cc.pullbackRatio
+  const gaps = (level.touchTimes ?? []).filter((time) => time >= recent[0].time).map((time, i, times) => i ? time - times[i - 1] : 0).slice(1)
   const reasons: string[] = []
+  const factors: NonNullable<Compression['factors']> = []
   let score = 0
-  if (rising) { score += cc.directional; reasons.push(sign > 0 ? 'Підвищені мінімуми' : 'Знижені максимуми') }
-  if (level.touches >= 3) { score += cc.touches; reasons.push('Повторні незалежні дотики') }
-  if (contractingPullbacks) { score += cc.pullbacks; reasons.push('Відкати скорочуються') }
-  if (atrRatio < cc.atrRatio) { score += cc.atr; reasons.push('ATR стискається') }
-  if (bbRatio < cc.bandRatio) { score += cc.bands; reasons.push('Ширина Bollinger скорочується') }
-  if (rangeRatio < cc.rangeRatio) { score += cc.range; reasons.push('Амплітуда свічок зменшується') }
-  if (approachATR > cc.minApproachATR && level.distanceATR < cfg.nearATR) { score += cc.approach; reasons.push('Наближення до рівня') }
-  if (volumeRatio < cc.volumeRatio) { score += cc.volume; reasons.push('Обсяг під час стиснення знижується') }
+  const add = (name: string, weight: number, passed: boolean) => {
+    const contribution = passed ? weight : 0
+    score += contribution
+    factors.push({ name, weight, value: passed ? 100 : 0, contribution })
+  }
+  add('directional', cc.directional, rising)
+  if (rising) { reasons.push(sign > 0 ? 'Підвищені мінімуми' : 'Знижені максимуми') }
+  add('touches', cc.touches, level.touches >= 3)
+  if (level.touches >= 3) { reasons.push('Повторні незалежні дотики') }
+  add('pullbacks', cc.pullbacks, contractingPullbacks)
+  if (contractingPullbacks) { reasons.push('Відкати скорочуються') }
+  add('atr', cc.atr, atrRatio < cc.atrRatio)
+  if (atrRatio < cc.atrRatio) { reasons.push('ATR стискається') }
+  add('bands', cc.bands, bbRatio < cc.bandRatio)
+  if (bbRatio < cc.bandRatio) { reasons.push('Ширина Bollinger скорочується') }
+  add('range', cc.range, rangeRatio < cc.rangeRatio)
+  if (rangeRatio < cc.rangeRatio) { reasons.push('Амплітуда свічок зменшується') }
+  add('approach', cc.approach, approachATR > cc.minApproachATR && level.distanceATR < cfg.nearATR)
+  if (approachATR > cc.minApproachATR && level.distanceATR < cfg.nearATR) { reasons.push('Наближення до рівня') }
+  add('volume', cc.volume, volumeRatio < cc.volumeRatio)
+  if (volumeRatio < cc.volumeRatio) { reasons.push('Обсяг під час стиснення знижується') }
   // A quiet market alone is not directional compression.
   if (!rising || !contractingPullbacks || level.touches < 2 || level.distanceATR > cfg.nearATR * 2) score = Math.min(score, cc.nondirectionalCap)
-  return { score, direction: sign > 0 ? 'LONG' : 'SHORT', start: recent[0].time, end: bars[end].time, low: Math.min(...recent.map((b) => b.low)), high: Math.max(...recent.map((b) => b.high)), duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons }
+  if (gaps.length >= 2 && gaps.at(-1)! < gaps[0]) reasons.push('Shorter contact intervals')
+  return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction: sign > 0 ? 'LONG' : 'SHORT', start: recent[0].time, end: bars[end].time, low: Math.min(...recent.map((b) => b.low)), high: Math.max(...recent.map((b) => b.high)), duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons }
 }
 
 export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults): Consolidation | null {
@@ -98,8 +116,14 @@ export function detectConsolidation(bars: Bar[], atr: number[], frame: string, c
   const low = Math.min(...fit.map((b) => b.low)), high = Math.max(...fit.map((b) => b.high)), width = high - low
   if (width <= 0 || width / a > cfg.maxRangeATR) return null
   const count = (kind: 'high' | 'low') => {
-    let last = -cfg.independentBars, touches = 0
-    window.forEach((bar, i) => { if (Math.abs(bar[kind] - (kind === 'high' ? high : low)) <= a * cfg.zoneATR && i - last >= cfg.independentBars) { touches++; last = i } })
+    let last = -cfg.independentBars, touches = 0, armed = true
+    window.forEach((bar, i) => {
+      const distance = kind === 'high' ? high - bar.high : bar.low - low
+      if (distance >= a * (cfg.zoneATR + cfg.touchDepartureATR)) armed = true
+      if (armed && Math.abs(distance) <= a * cfg.zoneATR && i - last >= cfg.independentBars) {
+        touches++; last = i; armed = false
+      }
+    })
     return touches
   }
   const touchesHigh = count('high'), touchesLow = count('low')
@@ -109,5 +133,5 @@ export function detectConsolidation(bars: Bar[], atr: number[], frame: string, c
   const ratio = mean(atr.slice(-10)) / (mean(atr.slice(-50, -25)) || a)
   const score = Math.round(clamp(25 + contained * 20 + Math.min(6, touchesHigh + touchesLow) * 5 + (ratio < cfg.model.consolidation.atrRatio ? 15 : 0) + (1 - drift) * 10))
   const price = window.at(-1)!.close
-  return { low, high, start: window[0].time, end: window.at(-1)!.time, bars: window.length, minutes: window.length * frameSeconds(frame) / 60, widthPct: width / price * 100, widthATR: width / a, touchesHigh, touchesLow, position: (price - low) / width, score, status: price > high + a * cfg.breakATR || price < low - a * cfg.breakATR ? 'BREAKOUT' : 'CONSOLIDATION' }
+  return { low, high, start: window[0].time, end: window.at(-1)!.time, bars: window.length, minutes: window.length * frameSeconds(frame) / 60, widthPct: width / price * 100, widthATR: width / a, contained, touchesHigh, touchesLow, position: (price - low) / width, score, status: price > high + a * cfg.breakATR || price < low - a * cfg.breakATR ? 'BREAKOUT' : 'CONSOLIDATION' }
 }

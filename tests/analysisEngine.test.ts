@@ -43,10 +43,13 @@ test('breakout, volume-confirmed role reversal, retest and failed breakout have 
   const levels = (bars: Bar[]) => { const at = atrSeries(bars); return horizontalLevels(bars, at, confirmedPivots(bars, at), '5m').find((z) => z.id === high.id)! }
   assert.equal(levels(append([106])).status, 'BREAKOUT')
   const confirmed = levels(append([106, 107]))
-  assert.equal(confirmed.status, 'CONFIRMED'); assert.equal(confirmed.kind, 'low'); assert.equal(confirmed.roleReversed, true)
+  assert.equal(confirmed.status, 'CONFIRMED'); assert.equal(confirmed.kind, 'high'); assert.equal(confirmed.roleReversed, false)
   assert.equal(confirmed.confirmedAt, append([106, 107]).at(-1)!.time + 300)
   const retest = append([106, 107, high.price + 0.1]); retest.at(-1)!.low = high.price - 0.2
   assert.equal(levels(retest).status, 'RETEST')
+  assert.equal(levels(retest).roleReversed, false)
+  const defended = append([106, 107, high.high + 1]); defended.at(-1)!.low = high.price
+  assert.equal(levels(defended).roleReversed, true)
   assert.equal(levels(append([106, 101])).status, 'FALSE_BREAKOUT')
   assert.notEqual(levels(append([106, 107], false)).status, 'CONFIRMED')
 })
@@ -145,7 +148,7 @@ test('support breakout and role reversal mirror resistance without extra signals
   const base = waves(100), extended = [...base, ...candles([94, 93]).map((b, i) => ({ ...b, time: base.at(-1)!.time + (i + 1) * 300, volume: 300 }))]
   const report = analyze(extended)
   const brokenSupport = report.levels.find((z) => z.originalKind === 'low' && z.status === 'CONFIRMED')
-  assert.ok(brokenSupport); assert.equal(brokenSupport.kind, 'high'); assert.equal(brokenSupport.roleReversed, true)
+  assert.ok(brokenSupport); assert.equal(brokenSupport.kind, 'low'); assert.equal(brokenSupport.roleReversed, false)
 })
 
 test('higher timeframe candles beyond decision time cannot change confluence', () => {

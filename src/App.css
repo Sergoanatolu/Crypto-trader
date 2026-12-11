@@ -153,6 +153,12 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .scanner-presets { display:flex; flex-wrap:wrap; gap:8px; padding:10px 0; }.scanner-presets input { width:150px; }.setup-group-toggle { align-self:flex-start; margin:5px 10px; font-size:10px !important; }
 .scanner-table-row { font-size:11px !important; }.scanner-table-row small { color:#a7b0a2; font-size:10px; }.scanner-table-row b { font-size:12px; }
 .scanner-diagnostics { padding:5px 12px; font-size:10px; color:#b6c2b1; background:#18221a; }
+.radar-controls { padding: 4px 12px; border-bottom: 1px solid #29332c; }
+.radar-controls button { margin: 2px 6px 2px 0; }
+.radar-controls button[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); }
+.radar-controls details { margin-top: 5px; }
+.research-table { border-collapse: collapse; text-align: left; }
+.research-table th, .research-table td { padding: 7px 10px; border-bottom: 1px solid #29332c; }
 .terminal-host .breakout-workspace { position:relative; }.scanner-expand { position:absolute; right:10px; top:5px; font-size:10px !important; }.terminal-host .breakout-workspace.scanner-expanded { position:fixed; top:var(--terminal-header); left:0; right:0; bottom:0; height:auto; max-height:none; margin:0; z-index:100; resize:none; }.setup-diagnostics { border-top:1px solid #3b493c; padding-top:6px; font-size:11px; }.setup-diagnostics b { color:var(--orange); }
 * { scrollbar-width:thin; scrollbar-color:#465448 #152019; } *::-webkit-scrollbar { width:7px; height:7px; } *::-webkit-scrollbar-track { background:#152019; } *::-webkit-scrollbar-thumb { background:#465448; border-radius:4px; }
 @media(max-width:760px) { .terminal-host { --terminal-header:76px; }.terminal-host .sidebar { height:225px; min-width:0; max-width:none; resize:none; }.terminal-host .sidebar .market-list { max-height:46px; }.terminal-host .content { height:calc(100% - 225px); }.terminal-host .content.scanner-open { height:calc(100% - 225px); }.terminal-host .breakout-workspace { min-height:160px; }.market-overview { gap:12px; font-size:10px; }.market-data-toggle { right:125px; }.market-analytics-panel { right:60px; }.multi-grid { grid-template-columns:1fr; grid-template-rows:repeat(2,1fr); }.multi-4 { grid-template-columns:1fr 1fr; }.liquidity-columns { grid-template-columns:1fr; } }

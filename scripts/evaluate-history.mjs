@@ -3,6 +3,7 @@ import { parseKline } from '../src/analysis/runtime.ts'
 import { frameSeconds, analysisConfig } from '../src/analysis/config.ts'
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 const results = []
+const release = process.argv.includes('--v3') ? '-v3' : ''
 const initial = process.argv.includes('--fixed') ? JSON.parse(readFileSync('docs/validation/historical-evaluation-initial.json')).results : []
 for (const symbol of ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']) for (const frame of ['5m', '15m']) {
   const now = Date.now(), existing = initial.find((r) => r.symbol === symbol && r.frame === frame)
@@ -24,5 +25,5 @@ for (const symbol of ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']) for (const frame of ['5m
 mkdirSync('docs/validation', { recursive: true })
 mkdirSync('artifacts', { recursive: true })
 const payload = { note: 'Descriptive evaluation on six fixed current-survivor datasets. No parameter optimization. Datasets overlap in time; do not sum their net results as a portfolio. Not proof of profitability.', config: analysisConfig, results }
-writeFileSync('artifacts/historical-evaluation-full.json', JSON.stringify(payload, null, 2))
-writeFileSync('docs/validation/historical-evaluation.json', JSON.stringify({ ...payload, results: results.map(({ events, snapshots, signalOutcomes, ...result }) => ({ ...result, eventCount: events?.length, snapshotCount: snapshots?.length, outcomeCount: signalOutcomes?.length, horizonSamples: Object.fromEntries([5, 15, 30, 60, 240].map((h) => [h, signalOutcomes?.filter((o) => o.horizonsPct[h] !== null).length])) })) }, null, 2))
+writeFileSync(`artifacts/historical-evaluation${release}-full.json`, JSON.stringify(payload, null, 2))
+writeFileSync(`docs/validation/historical-evaluation${release}.json`, JSON.stringify({ ...payload, results: results.map(({ events, snapshots, signalOutcomes, ...result }) => ({ ...result, eventCount: events?.length, snapshotCount: snapshots?.length, outcomeCount: signalOutcomes?.length, horizonSamples: Object.fromEntries([5, 15, 30, 60, 240].map((h) => [h, signalOutcomes?.filter((o) => o.horizonsPct[h] !== null).length])) })) }, null, 2))
