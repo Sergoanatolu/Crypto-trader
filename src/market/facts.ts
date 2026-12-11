@@ -13,7 +13,7 @@ export type LiveFacts = {
   book?: { availableAt: number; receivedAt: number; rangePct: number; bidNotional: number; askNotional: number; complete: boolean; source: string; spreadPct?: number; stability?: number | null
     mid?: number; visibleRangePct?: number
     densities?: { side: 'bid' | 'ask'; price: number; notional: number; ageMs: number; change: number; matched: number | null; replenished: number | null }[]
-    flow?: { imbalance: number | null; tradedUSDT: number; absorption: 'bid' | 'ask' | null }
+    flow?: { imbalance: number | null; tradedUSDT: number; absorption: 'bid' | 'ask' | null; absorptionPrices?: number[] }
   };
 }
 const captured = new Map<string, LiveFacts>()
@@ -32,7 +32,7 @@ export function publishBookFacts(symbol: string, view: BookView, observation?: R
   const low = view.mid * (1 - rangePct / 100), high = view.mid * (1 + rangePct / 100)
   const spreadPct = view.bids.length && view.asks.length ? 100 * (view.asks[0][0] - view.bids[0][0]) / view.mid : undefined
   const flow = tapeLive && observation?.tapeReady ? { imbalance: observation.imbalance, tradedUSDT: observation.buys + observation.sells,
-    absorption: observation.absorption?.holdingSide ?? null } : undefined
+    absorption: observation.absorption?.holdingSide ?? null, absorptionPrices: observation.absorption?.prices } : undefined
   const densities = observation?.densities.map((density) => ({
       side: density.side, price: density.price, notional: density.notional, ageMs: observation.at - density.firstSeen,
       change: density.change * density.price, matched: density.matched === null ? null : density.matched * density.price,

@@ -86,6 +86,9 @@ test('selected depth and tape synchronize, clear gaps and stop when the panel is
   tape!.send(JSON.stringify({ e: 'aggTrade', s: 'BTCUSDT', a: 3, T: Date.now(), p: '47000', q: '2', nq: '2', m: true }))
   await expect(panel.locator('.flow-trade.buy')).toHaveCount(0)
   await expect(panel.locator('.flow-trade.sell')).toHaveCount(1)
+  await panel.locator('.depth-row strong').first().evaluate((cell) => { cell.textContent = '123 456 789 012 345 678 901 ' })
+  const wide = await panel.locator('.depth-row strong').first().evaluate((cell) => cell.scrollWidth - cell.clientWidth)
+  expect(wide).toBeLessThanOrEqual(1)
   const first = depth!
   depth!.send(JSON.stringify({ U: 104, u: 105, pu: 999, E: Date.now(), b: [], a: [] }))
   await expect(root).toHaveAttribute('data-test-book', 'missing')
@@ -101,7 +104,7 @@ test('selected depth and tape synchronize, clear gaps and stop when the panel is
   await expect(page.locator('.local-chart-tools strong')).toHaveText('ETHUSDT')
 })
 
-test('ticker warning and trade crossing reach the UI before the global cycle finishes', async ({ context, page }) => {
+test('an unprepared crossing stays out of strict radar and preserves the trade coordinates', async ({ context, page }) => {
   let ticker: WebSocketRoute | undefined
   await provider(context, { count: 600, socket: (socket) => { if (socket.url().includes('!ticker@arr')) ticker = socket } })
   await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({
@@ -111,7 +114,7 @@ test('ticker warning and trade crossing reach the UI before the global cycle fin
   await page.goto('./')
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
   await page.locator('.hunter-bar > button').first().click()
-  const row = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').first()
+  const row = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]:not([data-boundary-type="trend"])').first()
   await expect(row).toBeVisible({ timeout: 20000 })
   const edge = Number(await row.getAttribute('data-edge'))
   const width = Number(await row.getAttribute('data-zone-width'))
@@ -127,18 +130,21 @@ test('ticker warning and trade crossing reach the UI before the global cycle fin
   const send = (fraction: number) => scanner.evaluate(({ edge, sign, fraction }) => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: { data: string }) => void }[] }).__testSockets
     const socket = sockets.find((item) => item.url.includes('btcusdt@aggTrade'))!
-    const now = Date.now()
+    const now = Date.now(), price = edge + sign * fraction * edge
     socket.onmessage({ data: JSON.stringify({ data: {
-      e: 'aggTrade', s: 'BTCUSDT', T: now, E: now, p: String(edge + sign * fraction * edge),
+      e: 'aggTrade', s: 'BTCUSDT', T: now, E: now, p: String(price),
     } }) })
+    return { now, price }
   }, { edge, sign, fraction })
   expect(ticker).toBeDefined()
   ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(edge - sign * (width / 2 + 0.0001 * edge)), E: Date.now(), P: '1', q: '100000000' }]))
   await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
   await page.getByRole('textbox', { name: 'Знайти ситуацію' }).fill('BTCUSDT')
-  const early = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Впритул' }).first()
-  await expect(early).toBeVisible()
-  const id = await early.getAttribute('data-episode')
+  await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]')).toHaveCount(0)
+  await page.getByRole('button', { name: /^Біля рівня/ }).click()
+  const observed = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"][data-episode]').first()
+  await expect(observed).toBeVisible()
+  const id = await observed.getAttribute('data-episode')
   const episode = page.locator(`button.scanner-table-row[data-episode="${id}"]`)
   const recorded = () => page.evaluate((key) => new Promise<{ type: string; status: string; at: number }[]>((resolve, reject) => {
     const open = indexedDB.open('breakout-terminal')
@@ -154,14 +160,18 @@ test('ticker warning and trade crossing reach the UI before the global cycle fin
       }
     }
   }), id)
-  await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'display')).toHaveLength(1)
-  await send(0.002)
+  const trade = await send(0.002)
   await page.getByRole('button', { name: /^Пробої/ }).click()
   await expect(episode).toBeVisible()
   await expect(episode).toContainText(/Попередній|Запізно/)
+  await episode.click()
+  const canvas = page.locator('.technical-canvas')
+  await expect(canvas).toHaveAttribute('data-mark-source', 'trade')
+  await expect(canvas).toHaveAttribute('data-mark-price', String(trade.price))
+  await expect(canvas).toHaveAttribute('data-mark-at', String(trade.now))
   await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'stage' && ['BREAKOUT', 'LATE'].includes(entry.status))).toHaveLength(1)
   const audit = await recorded()
-  expect(audit.find((entry) => entry.type === 'display')!.at).toBeLessThan(audit.find((entry) => ['BREAKOUT', 'LATE'].includes(entry.status))!.at)
+  expect(audit.some((entry) => entry.type === 'display')).toBe(false)
   await expect(page.locator('.scanner-progress')).not.toContainText('600/600')
   await send(-0.0003)
   await page.getByRole('button', { name: /^Радар пробоїв/ }).click()

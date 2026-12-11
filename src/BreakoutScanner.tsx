@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
 import { scanFrames } from './analysis/config'
 import { appendRecords, readRecords, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
-import { decodeRadar, isWarning, radarDefaults } from './analysis/preBreakout'
+import { decodeRadar, isWarning, radarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
 import { summarizeRadar } from './analysis/radarJournal'
-import type { RadarReason, summarizeDecisions } from './analysis/radarDiagnostics'
+import { requiredFilters, type RadarReason, type summarizeDecisions } from './analysis/radarDiagnostics'
 import type { SignalOutcome } from './analysis/outcomes'
 import { topSetups } from './analysis/runtime'
 import { decodeScannerSettings } from './analysis/scannerSettings'
@@ -65,6 +65,44 @@ const rejectionLabels: Record<RadarReason, string> = {
   'expanding-volatility': 'Волатильність не стискається', 'not-approaching': 'Ціна не наближається', impulse: 'Різкий рух без підтиснення',
   'limited-space': 'Мало простору до перешкоди', 'wide-spread': 'Завеликий спред', liquidity: 'Недостатня або недоступна глибина',
   readiness: 'Бал готовності нижчий за поріг',
+  'trend-cross-motion': 'Лінію перетнула її проєкція без достатнього руху ціни',
+  'contact-history': 'Немає достатньо незалежних контактів у моделі',
+  'stale-contacts': 'Менше двох контактів у вікні підтиснення',
+  'wide-level': 'Зона ширша за 1,5 ATR',
+  'blocked-entry': 'Наступний рівень перекриває буфер пробою',
+  'early-obstacle': 'Щільність стакана в межах 0,5 ATR після пробою',
+  'unknown-runway': 'Вільний простір не можна оцінити',
+}
+const limitLabels: Record<keyof typeof strictLimits, string> = {
+  freshContacts: 'Мінімум свіжих дотиків', trendTouches: 'Мінімум дотиків похилої',
+  widthATR: 'Максимальна ширина рівня, ATR', qualityCoverage: 'Мінімум покриття структури, %',
+  pullbackReduction: 'Скорочення відкатів (частка)', trendReduction: 'Скорочення відкатів для похилої (частка)',
+  smallerShare: 'Частка відкатів, які меншають', directionShare: 'Частка закриттів у напрямку рівня',
+  trendTravelATR: 'Мінімальний рух ціни до похилої, ATR',
+  shrinkRatio: 'Поріг стиснення волатильності (частка)',
+  shrinkingMetrics: 'Мінімум показників стиснення', maxVolRatio: 'Макс. співвідношення волатильності',
+  runwayATR: 'Вільний простір від буфера, ATR', maxApproachATR: 'Макс. імпульс наближення, ATR',
+  obstacleATR: 'Відстань до щільності, що блокує пробій, ATR',
+  approachATR: 'Підтвердження живого наближення, ATR', retreatATR: 'Допустимий живий відступ, ATR',
+  priorCloseATR: 'Попередній імпульс за закриттям, ATR', priorWickATR: 'Попередній імпульс за тінню, ATR',
+}
+const rowReasons = (row: ScanRow) => row.radar?.rejected.length
+  ? row.radar.rejected.map((reason) => rejectionLabels[reason]).join(' · ')
+  : isWarning(row.status) ? 'Пройшов усі обов’язкові фільтри' : 'Чекаємо живу оцінку підготовки'
+function decisionMeasurements(radar: RadarObservation): Partial<Record<keyof typeof requiredFilters, string>> {
+  const facts = radar.filterEvidence
+  if (!facts) return {}
+  return {
+    'Валідність рівня': `${facts.widthATR.toFixed(2)} ATR завширшки`,
+    'Спрямоване підтиснення': `${(facts.directionShare * 100).toFixed(0)}% закриттів у напрямку рівня`,
+    'Зменшення відкатів': facts.pullbackReduction === null ? 'замало вимірюваних відкатів'
+      : `${(100 * Math.abs(facts.pullbackReduction)).toFixed(0)}% ${facts.pullbackReduction >= 0 ? 'скорочення' : 'зростання'} амплітуди`,
+    'Незалежні дотики': `${facts.independent} підтверджено, ${facts.fresh} свіжих`,
+    'Стиснення волатильності': `${facts.shrinkingMetrics}/3 показників стискаються`,
+    'Вільний простір': facts.runwayATR === null ? 'бракує підтверджених даних' : `${facts.runwayATR.toFixed(2)} ATR після буфера`,
+    'Непробитий рівень': radar.crossedAt ? 'перетин зафіксовано' : 'перетинів у поточному епізоді немає',
+    'Своєчасність': `${radar.distancePct.toFixed(2)}% до межі`,
+  }
 }
 const radarFactorLabels: Record<string, string> = {
   level: 'Якість рівня', compression: 'Підтиснення / діапазон', proximity: 'Близькість', approach: 'Динаміка наближення',
@@ -223,9 +261,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       if (!running && (classified === 'READY' || classified === 'NEAR LEVEL')) continue
       if (classified) result[classified].push(row)
     }
-    for (const stage of hunterModes) result[stage] = topSetups(result[stage], stage !== 'BREAKOUT', true)
-    result.READY.sort((a, b) => (b.setupScore ?? 0) - (a.setupScore ?? 0)
-      || a.level.distancePct - b.level.distancePct || b.checkedAt - a.checkedAt)
+    for (const stage of hunterModes) result[stage] = topSetups(result[stage], stage !== 'BREAKOUT', true, stage === 'READY')
     return result
   }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running])
   const rows = groups[mode]
@@ -234,6 +270,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     : notice.status === 'FALSE_BREAKOUT' ? now - (notice.observedAt ?? 0) < 60000 : breakoutCurrent(notice, now))
   const updatedSelection = selected && entries[`${selected.symbol}:${selected.frame}`]?.find((row) => row.id === selected.id)
   const focused = mode === 'READY' ? groups.READY.find((row) => row.id === selected?.id) : updatedSelection
+  const measurements = focused?.radar ? decisionMeasurements(focused.radar) : {}
   useEffect(() => {
     if (listMode !== 'signals' || !selected) return
     if (mode === 'READY' && !focused) onSelectMarket(selected.symbol)
@@ -307,13 +344,20 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         </label>)}
       </div>
       <div className="scanner-filter-grid">
-        <label><input type="checkbox" checked={radarDraft.strict} onChange={(e) => setRadarDraft({ ...radarDraft, strict: e.target.checked })} />Суворий радар</label>
         {([
           ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум ліквідності з кожного боку, USDT'],
           ['ttlMs', 'Термін актуальності ціни, мс'], ['tickBuffer', 'Буфер підтвердження, тіки'], ['lateATR', 'Запізнілий вхід, ATR'],
         ] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min="0" step="any" value={radarDraft[key]}
           onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, [key]: e.target.valueAsNumber }) }} /></label>)}
       </div>
+      <details><summary>Обов’язкові фільтри Strict Breakout</summary>
+        <div className="scanner-filter-grid">
+          {(Object.keys(strictLimits) as (keyof typeof strictLimits)[]).map((key) => <label key={key}>{limitLabels[key]}
+            <input type="number" min={strictLimits[key].min} max={strictLimits[key].max} step="any" value={radarDraft.limits[key]}
+              onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, limits: { ...radarDraft.limits, [key]: e.target.valueAsNumber } }) }} />
+          </label>)}
+        </div>
+      </details>
       <details><summary>Ваги оцінки підготовки</summary>
         <div className="scanner-filter-grid">
           {(Object.keys(radarDraft.weights) as (keyof typeof radarDraft.weights)[]).map((factor) => <label key={factor}>{radarFactorLabels[factor]}
@@ -386,11 +430,25 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         </div>
         {listMode === 'signals' && <>
         <input aria-label="Знайти ситуацію" value={query} placeholder="Пошук за символом" onChange={(e) => { setQuery(e.target.value); setScroll(0) }} />
+        {focused && (mode === 'READY' || mode === 'NEAR LEVEL') && <details className="radar-row-decision">
+          <summary>Рішення · {focused.symbol}</summary>
+          {focused.radar ? <>
+            <p>{rowReasons(focused)}</p>
+            <ul>{(Object.keys(requiredFilters) as (keyof typeof requiredFilters)[]).map((name) => {
+              const reasons: readonly RadarReason[] = requiredFilters[name]
+              const failed = focused.radar!.rejected.filter((reason) => reasons.includes(reason))
+              return <li key={name}>{name} · {failed.length ? failed.map((reason) => rejectionLabels[reason]).join(', ') : 'пройдено'}
+                {measurements[name] && ` · ${measurements[name]}`}</li>
+            })}</ul>
+          </> : <p>Чекаємо живу оцінку підготовки.</p>}
+        </details>}
         <div className="scanner-table-scroll" ref={list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
           {!rows.length && <p className="scanner-empty">{running ? 'У цій стадії немає ситуацій за поточними порогами.' : 'Запустіть сканування ф’ючерсів.'}</p>}
           <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
             {rows.slice(start, start + 32).map((row, i) => <button key={`${row.id}:${row.confirmed}`} className="scanner-table-row"
+              title={mode === 'READY' || mode === 'NEAR LEVEL' ? rowReasons(row) : undefined}
               aria-pressed={selected?.id === row.id} data-symbol={row.symbol} data-direction={row.direction}
+              data-boundary-type={row.boundaryType} data-model-id={row.id}
               data-edge={row.radar?.edge ?? edgeAt(row.level, row.direction, now / 1000)} data-zone-width={row.level.high - row.level.low} data-episode={row.radar?.episodeId}
               style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }}
               onClick={() => { setSelected(row); onSelect(row) }}>

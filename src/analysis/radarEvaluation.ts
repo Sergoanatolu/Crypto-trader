@@ -94,7 +94,7 @@ function measurements(warnings: Warning[], references: Reference[], minutes: Bar
 }
 
 export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: AnalysisConfig = analysisConfig,
-  hunter: HunterPolicy = hunterDefaults, policies: RadarPolicy[] = [{ ...radarDefaults, strict: true }, radarDefaults]) {
+  hunter: HunterPolicy = hunterDefaults, policies: RadarPolicy[] = [radarDefaults, { ...radarDefaults, strict: false }]) {
   if (minutes.length < 2 || minutes.some((bar, index) => index > 0 && bar.time - minutes[index - 1].time !== 60)) {
     throw new Error('Continuous one-minute OHLCV is required')
   }
@@ -139,7 +139,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         const id = episodeId(row)
         if (references.has(id) || excluded.has(id) || row.levelScore < hunter.minNearQuality) return false
         if (crossedInBars(row, closed, step)) { excluded.add(id); return false }
-        if (!beforeActivation.has(id) && priorImpulse(row, closed, step)) beforeActivation.add(id)
+        if (!beforeActivation.has(id) && priorImpulse(row, closed, step, policies[0].limits)) beforeActivation.add(id)
         return true
       })
       for (const [id, history] of recentDecisions) {
@@ -171,7 +171,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
             ? result.observation.rejected.map((reason) => reason === 'stream-gap' ? 'prior-impulse' : reason) : result.observation.rejected }
           const old = bucket.get(id)
           if (betterDecision(choice, old)) bucket.set(id, choice)
-          if (version === policies.length - 1) {
+          if (version === 0) {
             const history = recentDecisions.get(id) ?? []
             history.push(choice)
             while (history.length && history[0].at < at - 10 * minute) history.shift()

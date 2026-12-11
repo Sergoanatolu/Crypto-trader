@@ -144,7 +144,7 @@ export function dataCurrent(row: ScanRow, now: number) {
 }
 
 export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
-  if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < 2) return null
+  if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < 2 || row.level.geometricCross) return null
   const price = row.livePrice ?? row.price
   const edge = edgeAt(row.level, row.direction, now / 1000)
   const outside = row.direction === 'LONG' ? price > edge : price < edge

@@ -41,7 +41,7 @@ test('imbalance alone is neutral, synchronized execution can support an approach
   function row(holding?: 'bid' | 'ask', withWall = false): Setup {
     return { direction: 'LONG', marketFacts: { book: {
       mid: 100, visibleRangePct: 2,
-      flow: { imbalance: 0.85, tradedUSDT: 20000, absorption: holding ?? null },
+      flow: { imbalance: 0.85, tradedUSDT: 20000, absorption: holding ?? null, absorptionPrices: holding ? [100] : [] },
       densities: withWall ? [{ side: 'ask', price: 100, ageMs: 6500, notional: 15000, change: -10000, matched: 8000, replenished: 0 }] : [],
     } } } as Setup
   }

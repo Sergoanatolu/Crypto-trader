@@ -3,8 +3,19 @@ export const radarReasons = [
   'already-crossed', 'prior-impulse', 'wrong-side', 'out-of-range', 'turnover', 'touches', 'level-quality', 'quality-coverage',
   'geometry', 'pullbacks-missing', 'pullbacks', 'no-structure', 'volatility-missing', 'expanding-volatility',
   'not-approaching', 'impulse', 'limited-space', 'wide-spread', 'liquidity', 'readiness',
+  'trend-cross-motion', 'contact-history', 'stale-contacts', 'wide-level', 'blocked-entry', 'early-obstacle', 'unknown-runway',
 ] as const
 export type RadarReason = typeof radarReasons[number]
+export const requiredFilters = {
+  'Валідність рівня': ['invalid-level', 'stale-model', 'projection-expired', 'level-quality', 'quality-coverage', 'geometry', 'wide-level'],
+  'Спрямоване підтиснення': ['not-approaching', 'no-structure'],
+  'Зменшення відкатів': ['pullbacks-missing', 'pullbacks'],
+  'Незалежні дотики': ['touches', 'contact-history', 'stale-contacts'],
+  'Стиснення волатильності': ['volatility-missing', 'expanding-volatility'],
+  'Вільний простір': ['unknown-runway', 'limited-space', 'blocked-entry', 'early-obstacle'],
+  'Непробитий рівень': ['already-crossed', 'wrong-side', 'trend-cross-motion'],
+  'Своєчасність': ['out-of-range', 'prior-impulse', 'impulse', 'stale-quote', 'no-quote', 'stream-gap'],
+} satisfies Record<string, readonly RadarReason[]>
 export type RadarDecision = { id: string; reasons: readonly RadarReason[]; inWindow: boolean; at: number; quoteUntil?: number; modelUntil?: number }
 
 export function betterDecision(candidate: RadarDecision, previous: RadarDecision | undefined) {

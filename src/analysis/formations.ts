@@ -4,7 +4,7 @@ import type { Compression, Consolidation, Pattern, Pivot, Trend, Zone } from './
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
 import { bandWidth, clamp, mean, median } from './math.ts'
 
-export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: AnalysisConfig = defaults): Trend[] {
+export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: AnalysisConfig = defaults, freshAfter?: number): Trend[] {
   const tq = cfg.model.trendQuality
   const result: Trend[] = [], end = bars.length - 1, a = atr.at(-1) ?? 0
   if (!a || end < cfg.minHistory) return result
@@ -49,11 +49,16 @@ export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: Ana
       })
       const violations = bars.slice(from).filter((bar, offset) => (kind === 'high' ? Math.max(bar.open, bar.close) - at(from + offset) : at(from + offset) - Math.min(bar.open, bar.close)) > a * cfg.trendToleranceATR).length
       if (violations / (end - from + 1) > cfg.maxTrendViolations || at(end) <= 0) continue
-      candidates.push({ id: `${kind}:${touches[0].time}:${sample.at(-1)!.time}`, kind, from: bars[from].time, to: bars[end].time, availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + (bars[1].time - bars[0].time), startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, touchTimes: touches.map((p) => p.time), violations, geometry: Math.max(0, 1 - violations / (end - from + 1) - mean(touches.map((p) => Math.abs(p.price - at(p.index)) / (a * cfg.trendToleranceATR)))) * 100, ageBars: end - touches.at(-1)!.index, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)),
+      const step = bars[1].time - bars[0].time
+      candidates.push({ id: `${kind}:${touches[0].time}:${sample.at(-1)!.time}`, kind, from: bars[from].time, to: bars[end].time,
+        availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + step,
+        lastTouchConfirmedAt: bars[touches.at(-1)!.confirmedAt].time + step,
+        startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, touchTimes: touches.map((p) => p.time), violations, geometry: Math.max(0, 1 - violations / (end - from + 1) - mean(touches.map((p) => Math.abs(p.price - at(p.index)) / (a * cfg.trendToleranceATR)))) * 100, ageBars: end - touches.at(-1)!.index, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)),
         reaction: reactions.length ? 100 * (1 - Math.exp(-mean(reactions) / cfg.model.levelQuality.reactionScaleATR)) : undefined,
         volumeQuality: volumes.length ? 100 * (1 - Math.exp(-mean(volumes) / cfg.model.levelQuality.volumeScale)) : undefined })
     }
-    const best = candidates.sort((x, y) => y.score - x.score)[0]
+    candidates.sort((x, y) => y.score - x.score)
+    const best = freshAfter === undefined ? candidates[0] : candidates.find((item) => item.lastTouchConfirmedAt! >= freshAfter) ?? candidates[0]
     if (best) result.push(best)
   }
   return result
@@ -174,10 +179,15 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
       .reduce((depth, pivot) => Math.max(depth, sign * (edgeAt(level, direction, pivot.time) - pivot.price)), 0)
     if (settled >= a * cfg.touchDepartureATR) pullbacks.push(settled / a)
   }
-  const signedCloses = recent.slice(-6).map((bar) => sign * (bar.close - edgeAt(level, direction, bar.time)) / a)
+  const closes = recent.slice(-6)
+  const signedCloses = closes.map((bar) => sign * (bar.close - edgeAt(level, direction, bar.time)) / a)
+  const actualCloses = closes.map((bar) => sign * bar.close / a)
   const drift = median(signedCloses.slice(-3)) - median(signedCloses.slice(0, 3))
+  const advance = (series: number[]) => series.slice(1).filter((close, i) => close > series[i]).length / (series.length - 1)
+  const directionShare = Math.min(advance(signedCloses), advance(actualCloses))
+  const priceApproachATR = median(actualCloses.slice(-3)) - median(actualCloses.slice(0, 3))
   return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
-    evidence: { pullbacks, rangeRatio, approachATR: drift } }
+    evidence: { pullbacks, rangeRatio, approachATR: drift, directionShare, priceApproachATR } }
 }
 
 export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults): Consolidation | null {

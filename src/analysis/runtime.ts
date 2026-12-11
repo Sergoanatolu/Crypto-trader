@@ -10,10 +10,13 @@ export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit
   return { bars, gap }
 }
 export function signalKey(row: Pick<ScanRow, 'symbol' | 'frame' | 'direction' | 'level'>) { return `${row.symbol}:${row.frame}:${row.direction}:${row.level.id}` }
-export function topSetups(rows: ScanRow[], grouped = true, related = false) {
+export function topSetups(rows: ScanRow[], grouped = true, related = false, preferHorizontal = false) {
   const score = (row: ScanRow) => isPreBreakout(row) ? row.setupScore ?? 0 : row.confirmationScore ?? 0
   const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()]
-    .sort((a, b) => related ? score(b) - score(a) || b.levelScore - a.levelScore || a.id.localeCompare(b.id) : b.breakoutScore - a.breakoutScore)
+    .sort((a, b) => {
+      const priority = preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0
+      return priority || (related ? score(b) - score(a) || b.levelScore - a.levelScore || a.id.localeCompare(b.id) : b.breakoutScore - a.breakoutScore)
+    })
   if (!grouped) return ranked
   const groups: ScanRow[] = []
   const byMarket = new Map<string, ScanRow[]>()

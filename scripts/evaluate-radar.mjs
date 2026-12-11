@@ -44,10 +44,10 @@ for (const panel of panels) {
     console.error(symbol, frame, String(error))
   }
 }
-const filename = symbolOption ? `pre-breakout-${symbolOption}-${frameOption ?? '5m-15m'}` : 'pre-breakout-deep-replay'
+const filename = symbolOption ? `pre-breakout-${symbolOption}-${frameOption ?? '5m-15m'}` : 'pre-breakout-quality-replay'
 writeFileSync(`docs/validation/${filename}.json`, JSON.stringify({
   source: 'Binance USD-M futures, original V4 panel end times, 1m replay with 5m/15m structures and closed HTF context',
-  versions: ['V4', 'Revised strict radar', 'Revised balanced radar'],
+  versions: ['V4', 'STRICT BREAKOUT MODE', 'Mandatory filters with lower comparison scores'],
   counts: 'Crossing references are episode-specific and may overlap. Lead is a bounded interval; display latency and live-only facts are unavailable.',
   results,
 }, null, 2) + '\n')

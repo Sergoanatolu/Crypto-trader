@@ -9,6 +9,7 @@ import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from '.
 import { atrSeries, clamp, confirmedPivots, relativeVolume, validateBars } from './math.ts'
 import { horizontalLevels } from './horizontal.ts'
 import { compressionContext, detectCompression, detectConsolidation, trendLines } from './formations.ts'
+import { priceDrivesTrendCross } from './breakoutEvidence.ts'
 
 export { scoreFactors } from './scoring.ts'
 
@@ -64,17 +65,32 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     .map((item) => item.frame)
   const attachHTF = (zone: Zone) => withLevelQuality(zone, cfg, { higherFrame: !higher.length ? null : matching(zone).length ? 100 : 0 })
   report.levels = horizontalLevels(bars, atr, pivots, frame, cfg, tickSize, tickBuffer).map(attachHTF)
-  report.trends = trendLines(bars, atr, pivots, cfg)
+  report.trends = trendLines(bars, atr, pivots, cfg, input.earlyTracking ? decision - step * cfg.model.radar.projectionBars : undefined)
   report.consolidation = detectConsolidation(bars, atr, frame, cfg)
   const policy = input.hunterPolicy ?? hunterDefaults
-  const barriers = [...report.levels, ...higher.flatMap((item) => item.levels)]
+  const boundaries: [Zone, BoundaryType, number?][] = report.levels.map((zone) => [zone, 'horizontal'])
   const compressionInputs = compressionContext(bars, atr, pivots, cfg)
+  const seen = { high: Math.max(...bars.map((bar) => bar.high)), low: Math.min(...bars.map((bar) => bar.low)) }
+  if (input.earlyTracking) report.modelRejections = []
+  const rejectModel = (id: string, reason: NonNullable<Report['modelRejections']>[number]['reason']) => {
+    report.modelRejections?.push({ id: `model:${symbol}:${id}`, reason })
+  }
   const add = (zone: Zone, boundaryType: BoundaryType, rangeScore = 0) => {
     const edge = edgeAt(zone, zone.originalKind === 'high' ? 'LONG' : 'SHORT', decision)
-    zone = { ...zone, distancePct: Math.abs(price - edge) / price * 100, distanceATR: Math.abs(price - edge) / a }
-    if (zone.status === 'INVALIDATED' || zone.touches < cfg.minTouches) return
-    if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) return
-    if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) return
+    let last = -Infinity, freshContacts = 0, validContacts = 0
+    for (const touch of [...new Set(zone.touchTimes)].sort((x, y) => x - y)) {
+      if (touch >= decision || touch < zone.anchorTime || touch - last < cfg.independentBars * step) continue
+      last = touch; validContacts++
+      if (decision - touch <= cfg.compressionWindow * step) freshContacts++
+    }
+    zone = { ...zone, evidence: { validContacts, freshContacts, widthATR: (zone.high - zone.low) / a },
+      distancePct: Math.abs(price - edge) / price * 100, distanceATR: Math.abs(price - edge) / a }
+    if (zone.status === 'INVALIDATED') { rejectModel(zone.id, 'invalid-level'); return }
+    if (zone.touches < cfg.minTouches) { rejectModel(zone.id, 'touches'); return }
+    if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) { rejectModel(zone.id, 'already-crossed'); return }
+    if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
+      rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range'); return
+    }
     const compression = zone.breakTime === null ? detectCompression(bars, atr, pivots, zone, cfg, compressionInputs) : null
     if (compression && (!report.compression || compression.score > report.compression.score)) report.compression = compression
     const htf = matching(zone)
@@ -92,7 +108,7 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
       rvol: report.rvol, volatilityPct: a / price * 100, relatedFrames: htf,
       confirmed: true, signalTime: eventAt, eventAt, updatedAt: decision, confluence,
     }
-    setup.scenario = scenario(setup, barriers, undefined, cfg.breakATR)
+    setup.scenario = scenario(setup, barriers, undefined, cfg.breakATR, seen)
     const result = grade(setup, policy)
     // Historical OHLCV can establish structure. Quote liquidity is only an
     // observed gate when live ticker data is supplied (or quote turnover is recorded).
@@ -102,7 +118,6 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     if (isPreBreakout(result) && reasons.length === 0) result.status = 'READY'
     report.setups.push(result)
   }
-  for (const zone of report.levels) add(zone, 'horizontal')
   for (const { range, zone } of rangeBoundaries(bars, atr, frame, cfg, tickSize, input.earlyTracking ? price * 0.04 : 0, tickBuffer)) {
     const scored = attachHTF(withLevelQuality(zone, cfg, {
       touches: (1 - Math.exp(-zone.touches / 2)) * 100,
@@ -111,31 +126,37 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
       geometry: range.score, recency: 100 * (1 - (decision - zone.createdAt) / (step * cfg.model.lifecycle.activeBars + step)),
       duration: Math.min(100, range.bars / cfg.consolidationWindow * 100),
     }))
-    add(scored, 'range', range.score)
+    boundaries.push([scored, 'range', range.score])
   }
   for (const trend of report.trends) {
-    if ((trend.geometry ?? 0) < policy.minTrendGeometry) continue
+    if ((trend.geometry ?? 0) < policy.minTrendGeometry) { rejectModel(`${frame}:trend:${trend.id}`, 'geometry'); continue }
     const kind = trend.kind, createdAt = trend.availableAt ?? trend.from
     const activationIndex = Math.max(0, Math.round((createdAt - bars[0].time) / step) - 1)
     const width = Math.max(tickSize, atr[activationIndex] * cfg.zoneATR)
-    if (!(width > 0)) continue
+    if (!(width > 0)) { rejectModel(`${frame}:trend:${trend.id}`, 'invalid-level'); continue }
     const zone: Zone = {
       id: `${frame}:trend:${trend.id}`, price: trend.endPrice, low: trend.endPrice - width, high: trend.endPrice + width,
       kind, originalKind: kind, createdAt, anchorTime: trend.from,
       lastTouch: trend.touchTimes?.at(-1) ?? trend.from, touches: trend.touches, touchTimes: trend.touchTimes,
       reactions: trend.touches, volumeRatio: 0, score: trend.score, status: 'APPROACHING', roleReversed: false,
       breakTime: null, confirmedAt: null, distancePct: 0, distanceATR: 0, frame,
-      projection: { at: trend.to, perSecond: trend.slope / step, until: trend.to + step * cfg.model.radar.projectionBars, geometry: trend.geometry ?? 0 },
+      projection: { at: trend.to, perSecond: trend.slope / step,
+        until: (input.earlyTracking ? trend.lastTouchConfirmedAt ?? createdAt : trend.to) + step * cfg.model.radar.projectionBars, geometry: trend.geometry ?? 0 },
     }
     const tracked = trackBoundary(zone, bars, atr, cfg, tickSize * tickBuffer)
+    if (tracked.breakTime === null && decision > zone.projection!.until) {
+      rejectModel(zone.id, 'projection-expired'); continue
+    }
     const scored = attachHTF(withLevelQuality(tracked, cfg, {
       touches: (1 - Math.exp(-trend.touches / cfg.model.levelQuality.touchScale)) * 100,
       geometry: trend.geometry ?? null, reaction: trend.reaction ?? null, volume: trend.volumeQuality ?? null,
       recency: Math.max(0, 1 - (trend.ageBars ?? 0) / cfg.model.trendQuality.maxAge) * 100,
       duration: Math.min(100, (trend.to - trend.from) / step / cfg.model.levelQuality.durationBars * 100),
     }))
-    add(scored, 'trend')
+    boundaries.push([scored, 'trend'])
   }
+  const barriers = [...boundaries.map(([zone]) => zone), ...higher.flatMap((item) => item.levels)]
+  for (const boundary of boundaries) add(...boundary)
   report.setups.sort((x, y) => (y.setupScore ?? 0) - (x.setupScore ?? 0))
   return report
 }
@@ -160,9 +181,11 @@ export function annotateProvisional(report: Report, bars: Bar[], now: number, _c
     const edge = edgeAt(setup.level, setup.direction, now / 1000)
     if (!crossedBoundary(setup.direction, previous.close, forming.close,
       edgeAt(setup.level, setup.direction, forming.time), edge)) continue
+    if (!priceDrivesTrendCross(setup.level, setup.direction, previous.close, forming.close, forming.time, now / 1000, report.atr * _cfg.breakATR)) continue
     report.provisional.push({ ...setup, price: forming.close, confirmed: false, status: 'BREAKOUT',
       signalTime: now / 1000, eventAt: now / 1000, updatedAt: now / 1000, rvol: null, confirmationScore: undefined,
-      confirmationFactors: undefined, level: { ...setup.level, ...distanceToBoundary(setup, forming.close, now / 1000) } })
+      confirmationFactors: undefined, level: { ...setup.level, breakMark: { at: now, from: forming.time * 1000, price: forming.close, source: 'quote' },
+        ...distanceToBoundary(setup, forming.close, now / 1000) } })
   }
   return report
 }

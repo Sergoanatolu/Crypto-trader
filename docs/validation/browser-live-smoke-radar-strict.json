@@ -1,0 +1,229 @@
+{
+  "javascriptErrors": [],
+  "pairs": 522,
+  "firstCoveredMs": 351,
+  "baseCycleMs": 54308,
+  "radarFilters": {
+    "total": 18662,
+    "near": 120,
+    "passed": 0,
+    "rejected": 18662,
+    "reasons": [
+      {
+        "reason": "no-quote",
+        "all": 24,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "stale-model",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "stale-quote",
+        "all": 131,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "invalid-level",
+        "all": 10386,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "stream-gap",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "projection-expired",
+        "all": 247,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "already-crossed",
+        "all": 2675,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "prior-impulse",
+        "all": 216,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "wrong-side",
+        "all": 7,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "out-of-range",
+        "all": 1400,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "turnover",
+        "all": 813,
+        "near": 91,
+        "only": 0
+      },
+      {
+        "reason": "touches",
+        "all": 3517,
+        "near": 35,
+        "only": 0
+      },
+      {
+        "reason": "level-quality",
+        "all": 1068,
+        "near": 80,
+        "only": 0
+      },
+      {
+        "reason": "quality-coverage",
+        "all": 6,
+        "near": 4,
+        "only": 0
+      },
+      {
+        "reason": "geometry",
+        "all": 213,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "pullbacks-missing",
+        "all": 678,
+        "near": 52,
+        "only": 0
+      },
+      {
+        "reason": "pullbacks",
+        "all": 268,
+        "near": 43,
+        "only": 0
+      },
+      {
+        "reason": "no-structure",
+        "all": 848,
+        "near": 94,
+        "only": 0
+      },
+      {
+        "reason": "volatility-missing",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "expanding-volatility",
+        "all": 379,
+        "near": 34,
+        "only": 0
+      },
+      {
+        "reason": "not-approaching",
+        "all": 818,
+        "near": 90,
+        "only": 0
+      },
+      {
+        "reason": "impulse",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "limited-space",
+        "all": 471,
+        "near": 74,
+        "only": 0
+      },
+      {
+        "reason": "wide-spread",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "liquidity",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "readiness",
+        "all": 1033,
+        "near": 120,
+        "only": 1
+      },
+      {
+        "reason": "trend-cross-motion",
+        "all": 23,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "contact-history",
+        "all": 574,
+        "near": 35,
+        "only": 0
+      },
+      {
+        "reason": "stale-contacts",
+        "all": 537,
+        "near": 23,
+        "only": 0
+      },
+      {
+        "reason": "wide-level",
+        "all": 24,
+        "near": 4,
+        "only": 0
+      },
+      {
+        "reason": "blocked-entry",
+        "all": 29,
+        "near": 6,
+        "only": 0
+      },
+      {
+        "reason": "early-obstacle",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "unknown-runway",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      }
+    ]
+  },
+  "status": "522/522 · помилок 0",
+  "diagnostics": {
+    "processingLag": "0",
+    "queue": "0",
+    "closedUpdates": "0",
+    "contextReady": "false",
+    "watchCount": "466",
+    "hotCount": "189",
+    "wsConnected": "7",
+    "wsTotal": "7",
+    "restRequests": "522",
+    "hotLagP95": "414",
+    "bootstrapMs": "54043"
+  },
+  "modes": "Біля рівня 571\nРадар пробоїв 0\nПробої 71\nРетести 17",
+  "manualMarketSelection": true,
+  "observedAt": "2026-12-11T23:37:09.418Z"
+}

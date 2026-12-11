@@ -7,6 +7,7 @@ import { decodeScannerSettings } from './analysis/scannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
 import { edgeAt } from './analysis/hunter'
+import { breakoutMarker } from './analysis/breakoutEvidence'
 import { capturedFacts, type LiveFacts } from './market/facts'
 
 const defaultLayers = { horizontal: true, trends: true, compression: true, consolidation: true, signals: true, minScore: 35, maxLevels: 8 }
@@ -165,14 +166,25 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
             }
           }
         }
-        if (l.signals) for (const s of (focusedOnly ? focusRow ? [focusRow] : [] : r?.setups ?? []).filter((s) => ['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(s.status)).slice(0, 3)) {
-          const xx = x(s.signalTime), yy = y(s.level.price)
-          if (xx !== null && yy !== null) label(`${s.direction === 'LONG' ? '▲' : '▼'} ${s.status}`, xx, yy + (s.direction === 'LONG' ? -20 : 25), '#e7a96d')
+        if (l.signals) for (const s of (focusedOnly ? focusRow ? [focusRow] : [] : r?.setups ?? [])) {
+          const mark = breakoutMarker(s)
+          if (!mark) continue
+          const timestamp = (mark.source === 'candle' ? mark.at - 1 : mark.at) / 1000
+          const candles = api.candles.data(), first = candles[0]?.time, last = candles.at(-1)?.time
+          if (typeof first !== 'number' || typeof last !== 'number' || timestamp < first || timestamp >= last + api.duration) continue
+          const xx = x(timestamp), yy = y(mark.price)
+          if (xx === null || yy === null || xx < 0 || xx > w || yy < 0 || yy > h) continue
+          ctx.fillStyle = '#e7a96d'; ctx.beginPath(); ctx.arc(xx, yy, 3, 0, 2 * Math.PI); ctx.fill()
+          const description = s.status === 'RETEST' ? 'Ретест' : s.confirmed ? 'Пробій' : 'Перетин'
+          const hhmmss = new Date(mark.at).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          label(`${description} · ${mark.source === 'trade' ? 'угода' : mark.source === 'candle' ? 'закриття' : '≈ ціна'} ${hhmmss}`, xx, yy + (s.direction === 'LONG' ? -14 : 19), '#e7a96d')
         }
       }
       animation = requestAnimationFrame(render)
     }
     render(); return () => cancelAnimationFrame(animation)
   }, [api, symbol, frame, focusedOnly])
-  return <canvas ref={canvas} className="technical-canvas" aria-hidden="true" />
+  const selectedMark = focusSetup && breakoutMarker(focusSetup)
+  return <canvas ref={canvas} className="technical-canvas" aria-hidden="true"
+    data-mark-source={selectedMark?.source} data-mark-at={selectedMark?.at} data-mark-price={selectedMark?.price} />
 }

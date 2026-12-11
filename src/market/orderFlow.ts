@@ -4,10 +4,16 @@ import type { BookView } from './orderBookSync.ts'
 export type AggTrade = { id: number; at: number; price: number; quantity: number; side: 'buy' | 'sell'; visibleQuantity?: number }
 export type Density = {
   side: 'bid' | 'ask'; price: number; quantity: number; notional: number; relativeDepth: number
-  firstSeen: number; initialQuantity: number; distancePct: number; change: number; matched: number | null; replenished: number | null
+  firstSeen: number; initialQuantity: number; distancePct: number; change: number; matched: number | null; replenished: number | null; qualified: boolean
 }
 export type DensityChange = { at: number; side: Density['side']; price: number; to?: number; notional: number; initialQuantity: number; ageMs: number;
   kind: 'replenished' | 'reduced' | 'removed' | 'possible-move' | 'short-lived'; evidence?: 'traded-at-price' | 'possible-cancel' | 'unknown' }
+export function adaptiveDepthFloor(notionals: readonly number[], minimum = 0) {
+  const ordered = notionals.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b)
+  const typical = median(ordered)
+  const upper = ordered[Math.floor((ordered.length - 1) * 0.8)] ?? 0
+  return ordered.length >= 3 ? Math.max(minimum, typical * 3, upper * 1.4) : minimum || Infinity
+}
 export function parseAggTrade(data: unknown): AggTrade | null {
   if (!data || typeof data !== 'object') return null
   const event = data as Record<string, unknown>
@@ -66,7 +72,7 @@ export class DensityTracker {
     return true
   }
 
-  observe(book: BookView, at: number, minimum = 100000, tapeAvailable = true) {
+  observe(book: BookView, at: number, minimum = 0, tapeAvailable = true) {
     const continuity = this.previousAt > 0 && at - this.previousAt <= 3000
     if (!continuity) this.resetBook()
     const observed = this.trades.filter((trade) => trade.at > this.previousAt && trade.at <= at)
@@ -82,25 +88,30 @@ export class DensityTracker {
     }
     const current = new Map<string, Density>()
     const removed: (Density & { evidence: 'traded-at-price' | 'possible-cancel' | 'unknown' })[] = []
+    const thresholds = { bid: Infinity, ask: Infinity }
     for (const [side, levels] of [['bid', book.bids], ['ask', book.asks]] as const) {
       const visible = levels.slice(0, 60)
-      const typical = median(visible.map(([price, quantity]) => price * quantity))
+      const notionals = visible.map(([price, quantity]) => price * quantity)
+      const typical = median(notionals)
+      const floor = adaptiveDepthFloor(notionals, minimum)
+      thresholds[side] = floor
       for (const [price, quantity] of visible) {
         const key = `${side}:${price}`, old = this.prior.get(key)
         const trades = tapeReady ? matched.get(key) ?? 0 : null
         const change = old ? quantity - old.quantity : 0
-        const alreadyDense = old && old.notional >= minimum && old.relativeDepth >= 3
+        const alreadyDense = old?.qualified
         current.set(key, {
           side, price, quantity, notional: price * quantity,
           relativeDepth: typical > 0 ? price * quantity / typical : 0,
           firstSeen: alreadyDense ? old.firstSeen : at, initialQuantity: alreadyDense ? old.initialQuantity : quantity, distancePct: (price / book.mid - 1) * 100,
           change, matched: trades, replenished: trades !== null && old ? Math.max(0, change + trades) : null,
+          qualified: price * quantity >= floor,
         })
       }
       const boundary = visible.at(-1)?.[0]
       if (boundary === undefined) continue
       for (const [key, old] of this.prior) {
-        if (old.side !== side || current.has(key) || old.notional < minimum || old.relativeDepth < 3) continue
+        if (old.side !== side || current.has(key) || !old.qualified) continue
         if (side === 'bid' ? old.price < boundary : old.price > boundary) continue
         const trades = tapeReady ? matched.get(key) ?? 0 : null
         removed.push({ ...old, change: -old.quantity, matched: trades,
@@ -112,14 +123,15 @@ export class DensityTracker {
     const rvol = tapeReady && this.volumes.length >= 20 && typicalVolume > 0 ? total / typicalVolume : null
     const imbalance = total > 0 ? (buys - sells) / total : null
     const progressPct = this.lastMid > 0 ? (book.mid / this.lastMid - 1) * 100 : null
-    const densities = [...current.values()].filter((level) => level.notional >= minimum && level.relativeDepth >= 3)
+    const densities = [...current.values()].filter((level) => level.qualified)
       .sort((a, b) => b.notional - a.notional).slice(0, 20)
     const changes: DensityChange[] = []
     const describe = (level: Density, kind: DensityChange['kind']): DensityChange =>
       ({ at, side: level.side, price: level.price, notional: level.notional, initialQuantity: level.initialQuantity, ageMs: at - level.firstSeen, kind })
     for (const level of densities) {
       if (level.change > 0 || (level.replenished ?? 0) > 0) changes.push(describe(level, 'replenished'))
-      else if (level.change < 0) changes.push(describe(level, 'reduced'))
+      else if (level.change < 0) changes.push({ ...describe(level, 'reduced'),
+        evidence: level.matched === null ? 'unknown' : level.matched > 0 ? 'traded-at-price' : 'possible-cancel' })
     }
     const moved = new Set<string>()
     for (const old of removed) {
@@ -132,18 +144,19 @@ export class DensityTracker {
         evidence: old.evidence, to: replacement?.price })
     }
     const holdingSide: Density['side'] = (imbalance ?? 0) > 0 ? 'ask' : 'bid'
-    const replenished = densities.filter((level) => level.side === holdingSide && Math.abs(level.distancePct) <= 0.1
-      && (level.matched ?? 0) > 0 && at - level.firstSeen >= 3000)
-      .reduce((sum, level) => sum + (level.replenished ?? 0) * level.price, 0)
+    const absorbing = densities.filter((level) => level.side === holdingSide && Math.abs(level.distancePct) <= 0.1
+      && (level.matched ?? 0) > 0 && (level.replenished ?? 0) > 0 && at - level.firstSeen >= 3000)
+    const replenished = absorbing.reduce((sum, level) => sum + (level.replenished ?? 0) * level.price, 0)
     const absorption = rvol !== null && rvol >= 2 && imbalance !== null && Math.abs(imbalance) >= 0.5
       && progressPct !== null && Math.abs(progressPct) <= 0.03 && replenished > 0
-      ? { holdingSide, aggressor: imbalance > 0 ? 'buy' : 'sell', possibleMove: imbalance > 0 ? 'SHORT' : 'LONG', replenished } as const
+      ? { holdingSide, aggressor: imbalance > 0 ? 'buy' : 'sell', possibleMove: imbalance > 0 ? 'SHORT' : 'LONG',
+        replenished, prices: absorbing.map((level) => level.price) } as const
       : null
     if (tapeReady) this.volumes = [...this.volumes, total].slice(-60)
     this.previousAt = at
     this.lastMid = book.mid
     this.prior = current
     return { at, densities, removed, changes, tapeReady, rvol, imbalance, progressPct, absorption, buys, sells,
-      delta: tapeReady ? this.delta : null, windowSeconds: (at - this.start) / 1000 }
+      delta: tapeReady ? this.delta : null, thresholds, windowSeconds: (at - this.start) / 1000 }
   }
 }

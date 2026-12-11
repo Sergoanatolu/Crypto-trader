@@ -4,6 +4,7 @@ import { detectConsolidation } from './formations.ts'
 import { crossedBoundary, edgeAt } from './hunter.ts'
 import { mean } from './math.ts'
 import type { Consolidation, Zone } from './types.ts'
+import { confirmedCandleMark, priceDrivesTrendCross } from './breakoutEvidence.ts'
 
 export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: AnalysisConfig, minBuffer = 0): Zone {
   const step = frameSeconds(zone.frame)
@@ -13,6 +14,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
   let status: Zone['status'] = 'APPROACHING'
   let departed = false, confirmation: Zone['confirmation']
   let samples = 0, preserved = 0, penetrationATR = 0, retestAt: number | undefined
+  let breakMark: Zone['breakMark'], retestMark: Zone['retestMark'], geometricCross = false
   const firstAvailable = Math.max(1, Math.ceil((zone.createdAt - bars[0].time) / step))
   for (let i = firstAvailable; i < bars.length; i++) {
     const bar = bars[i], at = bar.time + step, previous = bars[i - 1]
@@ -22,6 +24,10 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
       if (!crossedBoundary(direction, previous.close, bar.close, edgeAt(zone, direction, bar.time), edge)) continue
       breakIndex = i
       breakTime = at
+      breakMark = confirmedCandleMark(bar.time, at, bar.close)
+      geometricCross = !priceDrivesTrendCross(zone, direction, previous.close, bar.close, bar.time, at,
+        Math.max(atr[i] * cfg.breakATR, minBuffer))
+      if (geometricCross) { status = 'BREAKOUT'; break }
       status = 'BREAKOUT'
       penetrationATR = distance / atr[i]
     }
@@ -45,6 +51,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
     } else if (departed && (direction === 'LONG' ? bar.low <= edge : bar.high >= edge)) {
       status = 'RETEST'
       retestAt = at
+      retestMark = confirmedCandleMark(bar.time, at, bar.close)
       departed = false
     } else if (status === 'RETEST' && buffered) {
       status = 'CONFIRMED'
@@ -55,7 +62,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
   const time = bars.at(-1)!.time + step
   const edge = edgeAt(zone, direction, time)
   const price = bars.at(-1)!.close
-  return { ...zone, status, breakTime, confirmedAt, retestAt, confirmation, distancePct: Math.abs(price - edge) / price * 100,
+  return { ...zone, status, breakTime, confirmedAt, retestAt, breakMark, retestMark, geometricCross, confirmation, distancePct: Math.abs(price - edge) / price * 100,
     distanceATR: Math.abs(price - edge) / (atr.at(-1) || 1) }
 }
 
@@ -77,7 +84,7 @@ export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: 
       const zone = trackBoundary({
         id: `${frame}:range:${kind}:${createdAt}`, frame, kind, originalKind: kind, price: center,
         low: center - tolerance, high: center + tolerance, createdAt, anchorTime: range.start,
-        lastTouch: range.end, touches, reactions: touches, score: range.score, volumeRatio: 0,
+        lastTouch: (kind === 'high' ? range.highTimes : range.lowTimes)?.at(-1) ?? range.start, touches, reactions: touches, score: range.score, volumeRatio: 0,
         breakTime: null, confirmedAt: null, roleReversed: false, status: 'CONSOLIDATION',
         distancePct: 0, distanceATR: 0, touchTimes: kind === 'high' ? range.highTimes : range.lowTimes,
       }, bars, atr, cfg, tick * tickBuffer)

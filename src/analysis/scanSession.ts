@@ -10,6 +10,7 @@ import { applyHunter, breakoutCurrent, breakoutEventAt, dataCurrent, edgeAt, gra
 import { HotStreams, type PriceEvent } from './hotStreams.ts'
 import { boundaryDistance, closedRadarStatus, crossedInBars, crossedInWick, episodeId, isWarning, lateEntry, monitorCadence, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
 import { summarizeDecisions, type RadarDecision, type RadarReason } from './radarDiagnostics.ts'
+import { priceDrivesTrendCross, type MarketMark } from './breakoutEvidence.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
@@ -85,6 +86,11 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const watchedRows = new Set<string>()
   const radarRows = new Map<string, Map<string, ScanRow>>()
   const checkedQuotes = new Map<string, number>()
+  const tradeMarks = new Map<string, MarketMark>()
+  for (const record of command.journal?.radar ?? []) {
+    const mark = record.row.level.breakMark
+    if (mark?.source === 'trade' && !tradeMarks.has(episodeId(record.row))) tradeMarks.set(episodeId(record.row), mark)
+  }
   const formingWicks = new Map<string, PriceEvent>()
   const gapGuard = new Set<string>()
   const decisions = new Map<string, Map<string, RadarDecision>>()
@@ -102,6 +108,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const timing: { transport: number; processing: number }[] = []
   const emitAlerts = (rows: ScanRow[], now: number) => rows.filter((row) => {
     if (!['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT'].includes(row.status)) return false
+    if (row.level.geometricCross) return false
     if (['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(row.status) && !breakoutCurrent(row, now)) return false
     const key = `${row.id}:${row.status}:${row.confirmed}`
     if (now - (transitions.get(key) ?? 0) < runtimeConfig.alertCooldownMs) return false
@@ -187,17 +194,24 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           continue
         }
         const { observation, crossing, visible, first } = result
+        const from = trend ?? prior
+        const geometricCross = Boolean(crossing && model.level.projection && (!from || !priceDrivesTrendCross(
+          model.level, model.direction, from.price, event.price, from.at / 1000, event.at / 1000, observation.buffer)))
+        if (geometricCross) observation.rejected.push('trend-cross-motion')
+        const breakMark: MarketMark | undefined = crossing && result.outside && !geometricCross
+          ? { at: event.at, price: event.price, from: observation.crossingFrom, source: event.source === 'trade' ? 'trade' : 'quote' } : undefined
+        if (breakMark?.source === 'trade') tradeMarks.set(id, breakMark)
         decisionRows(key).set(id, { id, at: now, reasons: observation.rejected, inWindow: Boolean(observation.inWindow),
           quoteUntil: observation.validUntil, modelUntil: candidate.freshUntil })
         const status = observation.stage === 'CROSSED' ? 'BREAKOUT' : observation.stage
         const row: ScanRow = { ...model, status, radar: observation, livePrice: event.price, dataQuality: 'live',
           setupScore: observation.score, readinessFactors: observation.factors, rejected: observation.rejected,
           observedAt: now, checkedAt: now, priceSource: event.source, eventAt: event.at / 1000, signalTime: observation.firstAt / 1000,
-          level: { ...model.level, distancePct: observation.distancePct, distanceATR: observation.distanceATR } }
+          level: { ...model.level, breakMark, geometricCross, distancePct: observation.distancePct, distanceATR: observation.distanceATR } }
         if (first && (visible || crossing || status === 'LATE')) {
           journal.push({ id: `${id}:${observation.stage}:stage`, type: 'stage', observedAt: now, row, policy: radarPolicy })
         }
-        if (result.outside && (crossing && observation.crossingFrom !== undefined || status === 'LATE')) {
+        if (!geometricCross && result.outside && (crossing && observation.crossingFrom !== undefined || status === 'LATE' && live.has(row.id))) {
           const attempt = { ...row, confirmed: false, rvol: null, confirmationScore: undefined, confirmationFactors: undefined, updatedAt: event.at / 1000 }
           fired.push(attempt)
           live.set(row.id, attempt)
@@ -377,6 +391,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt,
           firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
           signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
+        const earlier = tradeMarks.get(episodeId(row))
+        if (earlier && row.level.breakMark && earlier.at <= row.level.breakMark.at && earlier.at >= row.level.createdAt * 1000) {
+          row.level = { ...row.level, breakMark: earlier }
+        }
         if (['BREAKOUT', 'CONFIRMED', 'RETEST', 'LATE'].includes(status)) {
           const actual = breakoutEventAt(row)
           if (actual !== undefined) row.signalTime = actual / 1000
@@ -401,6 +419,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       }
       const observed = decisionRows(key)
       const existingIds = new Set(rows.map(episodeId))
+      for (const { id, reason } of report.modelRejections ?? []) {
+        existingIds.add(id)
+        observed.set(id, { id, at: now, inWindow: false, reasons: [reason], modelUntil: freshUntil })
+      }
       for (const id of observed.keys()) if (!existingIds.has(id)) observed.delete(id)
       const candidates = rows.filter((row) => {
         if (!current) { reject(key, row, now, 'stale-model'); return false }
@@ -410,7 +432,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
             const crossing = crossedInBars(row, bars.slice(Math.max(0, Math.floor((row.level.createdAt - bars[0].time) / step))), step)
             if (crossing) historicalCross(row, crossing)
           }
-          reject(key, row, now, row.level.breakTime !== null ? 'already-crossed' : 'invalid-level')
+          reject(key, row, now, row.level.geometricCross ? 'trend-cross-motion' : row.level.breakTime !== null ? 'already-crossed' : 'invalid-level')
           return false
         }
         if (monitor.requiresHistory(row)) {
@@ -418,7 +440,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           const from = retained ? Math.floor(retained.exchangeEventAt / 1000 / step) * step : row.level.createdAt
           const start = Math.max(0, Math.floor((from - bars[0].time) / step))
           const anchor = Math.max(0, Math.floor((row.level.anchorTime - bars[0].time) / step))
-          const impulse = !retained && priorImpulse(row, bars.slice(anchor), step)
+          const impulse = !retained && priorImpulse(row, bars.slice(anchor), step, radarPolicy.limits)
           const crossed = impulse || crossedInBars(row, bars.slice(start), step)
           if (crossed) historicalCross(row, crossed)
           if (impulse) { reject(key, row, now, 'prior-impulse'); return false }
@@ -578,6 +600,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       while (failedLive.size > 40000) failedLive.delete(failedLive.keys().next().value!)
       monitor.prune(Date.now())
       for (const [id, time] of checkedQuotes) if (Date.now() - time > 180000) checkedQuotes.delete(id)
+      for (const [id, mark] of tradeMarks) if (Date.now() - mark.at > 86400000) tradeMarks.delete(id)
       cycle++
     }
   } finally { clearInterval(drain); clearInterval(hotTimer); hot.stop(); streams.stop(); cache.clear() }

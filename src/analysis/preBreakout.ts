@@ -12,8 +12,31 @@ export type RadarStage = EarlyStage | 'CROSSED' | 'LATE'
 export const earlyStages = ['WATCHING', 'APPROACHING', 'PRE_BREAKOUT', 'IMMINENT'] as const
 export const isWarning = (status: string) => status === 'PRE_BREAKOUT' || status === 'IMMINENT'
 export const radarWeights = { level: 25, compression: 25, proximity: 15, approach: 10, contraction: 10, flow: 10, freeSpace: 5 }
+export const strictLimits = {
+  freshContacts: { min: 2, max: 10, value: 2, integer: true },
+  trendTouches: { min: 3, max: 10, value: 3, integer: true },
+  widthATR: { min: 0.2, max: 3, value: 1.5 },
+  qualityCoverage: { min: 50, max: 100, value: 80 },
+  pullbackReduction: { min: 0.05, max: 0.8, value: 0.12 },
+  trendReduction: { min: 0.1, max: 0.9, value: 0.22 },
+  smallerShare: { min: 0.5, max: 1, value: 2 / 3 },
+  directionShare: { min: 0.5, max: 1, value: 0.6 },
+  trendTravelATR: { min: 0.05, max: 2, value: 0.15 },
+  shrinkingMetrics: { min: 1, max: 3, value: 2, integer: true },
+  shrinkRatio: { min: 0.6, max: 1, value: 1 },
+  maxVolRatio: { min: 0.8, max: 2, value: 1.35 },
+  runwayATR: { min: 0.25, max: 5, value: 1.25 },
+  obstacleATR: { min: 0.35, max: 3, value: 0.5 },
+  approachATR: { min: 0.01, max: 0.5, value: 0.05 },
+  retreatATR: { min: 0, max: 0.25, value: 0.08 },
+  maxApproachATR: { min: 0.25, max: 5, value: 1.5 },
+  priorCloseATR: { min: 0.1, max: 1, value: 0.35 },
+  priorWickATR: { min: 0.25, max: 3, value: 1 },
+}
+const defaultLimits = Object.fromEntries(Object.entries(strictLimits).map(([key, item]) => [key, item.value])) as Record<keyof typeof strictLimits, number>
 export const radarDefaults = {
-  weights: radarWeights, strict: false, maxDistancePct: 0.5, minLiquidity: 0, ttlMs: 10000, tickBuffer: 1, lateATR: 1.5,
+  weights: radarWeights, strict: true, maxDistancePct: 0.5, minLiquidity: 0, ttlMs: 10000, tickBuffer: 1, lateATR: 1.5,
+  limits: defaultLimits,
 }
 export type RadarPolicy = typeof radarDefaults
 export function decodeRadar(value: unknown): RadarPolicy {
@@ -22,7 +45,13 @@ export function decodeRadar(value: unknown): RadarPolicy {
     typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback
   const weights = { ...radarWeights }
   for (const key of Object.keys(weights) as (keyof typeof weights)[]) weights[key] = number(input.weights?.[key], 0, 100, weights[key])
-  return { strict: input.strict === true, weights: Object.values(weights).some(Boolean) ? weights : radarWeights,
+  const limits = { ...defaultLimits }
+  for (const key of Object.keys(strictLimits) as (keyof typeof strictLimits)[]) {
+    const range = strictLimits[key]
+    const value = number(input.limits?.[key], range.min, range.max, range.value)
+    limits[key] = 'integer' in range ? Math.round(value) : value
+  }
+  return { strict: true, weights: Object.values(weights).some(Boolean) ? weights : radarWeights, limits,
     maxDistancePct: number(input.maxDistancePct, 0.05, 2, radarDefaults.maxDistancePct),
     minLiquidity: number(input.minLiquidity, 0, 1e9, 0),
     ttlMs: number(input.ttlMs, 2000, 30000, radarDefaults.ttlMs),
@@ -35,6 +64,8 @@ export type RadarObservation = {
   firstAt: number; warningAt?: number; validUntil: number; crossedAt?: number; crossingFrom?: number
   exchangeEventAt: number; receivedAt: number; processedAt: number; source: PriceEvent['source']
   orderFlow?: ReturnType<typeof orderEvidence>; structuralQuality?: number; structuralCoverage?: number | null
+  filterEvidence?: { widthATR: number; independent: number; fresh: number; directionShare: number; pullbackReduction: number | null;
+    shrinkingMetrics: number; runwayATR: number | null }
 }
 type Episode = {
   stage?: RadarStage; first: Partial<Record<RadarStage, number>>
@@ -50,6 +81,14 @@ export function boundaryDistance(row: Setup, price: number, at: number) {
     distanceATR: atr > 0 ? difference / atr : Infinity,
     insideZone: difference >= 0 && difference <= row.level.high - row.level.low }
 }
+
+export function confirmedRunway(row: Setup, edge: number, buffer: number, atr: number) {
+  const sign = row.direction === 'LONG' ? 1 : -1
+  const next = row.scenario?.target
+  const coverage = row.scenario?.observedBeyond
+  const room = next != null ? sign * (next - edge) : coverage != null ? Math.max(0, sign * (coverage - edge)) : null
+  return room == null || atr <= 0 ? null : Math.max(0, room - buffer) / atr
+}
 export function crossedInBars(row: Setup, bars: readonly Bar[], step: number) {
   for (const bar of bars) {
     if (bar.time < row.level.createdAt || bar.time + step > (row.level.projection?.until ?? Infinity)) continue
@@ -63,7 +102,7 @@ export function crossedInBars(row: Setup, bars: readonly Bar[], step: number) {
 }
 // Refitting a range or trend can assign a new ID to geometry that straddles an
 // old impulse. Check from its anchor, before the model could issue a warning.
-export function priorImpulse(row: Setup, bars: readonly Bar[], step: number) {
+export function priorImpulse(row: Setup, bars: readonly Bar[], step: number, limits = defaultLimits) {
   const atr = row.price * row.volatilityPct / 100
   if (!(atr > 0)) return
   const sign = row.direction === 'LONG' ? 1 : -1
@@ -73,7 +112,7 @@ export function priorImpulse(row: Setup, bars: readonly Bar[], step: number) {
     const start = edgeAt(row.level, row.direction, bar.time), end = edgeAt(row.level, row.direction, at)
     const farEdge = sign > 0 ? Math.max(start, end) : Math.min(start, end)
     const extreme = sign > 0 ? bar.high : bar.low
-    if (sign * (bar.close - end) >= 0.35 * atr || sign * (extreme - farEdge) >= atr) {
+    if (sign * (bar.close - end) >= limits.priorCloseATR * atr || sign * (extreme - farEdge) >= limits.priorWickATR * atr) {
       return { from: bar.time * 1000, through: at * 1000 }
     }
   }
@@ -154,7 +193,9 @@ export class PreBreakoutMonitor {
     const depths = evidence?.pullbacks ?? []
     const shrink = depths.length >= 2 ? 1 - depths.at(-1)! / depths[0] : 0
     const smaller = depths.slice(1).filter((depth, i) => depth < depths[i]).length / Math.max(1, depths.length - 1)
-    const directional = shrink > 0.05 && smaller >= 0.5
+    const limits = policy.limits
+    const directional = shrink >= (row.boundaryType === 'trend' ? limits.trendReduction : limits.pullbackReduction)
+      && smaller + Number.EPSILON >= limits.smallerShare && depths.at(-1)! <= depths.at(-2)!
     const closeApproach = evidence?.approachATR ?? shape?.approachATR
     const liveChange = previous == null ? null : previous - d.distanceATR
     const approach = liveChange === null && closeApproach == null ? null : 50 + 50 * Math.tanh(
@@ -162,7 +203,9 @@ export class PreBreakoutMonitor {
     const ratios = shape ? [shape.atrRatio, shape.bbRatio, evidence?.rangeRatio ?? shape.atrRatio] : []
     const ratio = ratios.length ? ratios.reduce((sum, value) => sum + value, 0) / ratios.length : null
     const contraction = ratio === null ? null : 100 / (1 + ratio ** 3)
-    const volatilityContracts = ratios.filter((value) => value < 1).length >= 2 && ratios.every((value) => value <= 1.35)
+    const shrinkingMetrics = ratios.filter((value) => value < limits.shrinkRatio).length
+    const volatilityContracts = shrinkingMetrics >= limits.shrinkingMetrics
+      && ratios.every((value) => value <= limits.maxVolRatio)
     const geometry = directional ? 55 * smaller + 45 * (1 - Math.exp(-3 * shrink)) : 0
     const compression = row.boundaryType === 'range'
       ? (row.consolidationScore + (directional ? geometry : row.consolidationScore)) / 2 : geometry
@@ -170,7 +213,9 @@ export class PreBreakoutMonitor {
     const cvd = row.marketFacts?.analytics?.cvdImbalance ?? row.takerImbalance
     const sign = row.direction === 'LONG' ? 1 : -1
     const flow = cvd == null ? turn : clamp(50 + sign * cvd * 50)
-    const space = row.scenario?.freeSpacePct
+    const target = row.scenario?.target
+    const targetDistance = target == null ? null : sign * (target - d.edge)
+    const space = targetDistance == null ? row.scenario?.freeSpacePct : Math.max(0, targetDistance / d.edge * 100)
     const minimumSpace = policy.strict ? hunter.freeSpace : Math.min(hunter.freeSpace, row.volatilityPct * 0.7)
     const multiplier = Math.max(0.6, Math.min(1.5, row.volatilityPct / 0.55))
     const front = Math.min(0.5 * multiplier, policy.maxDistancePct)
@@ -188,26 +233,34 @@ export class PreBreakoutMonitor {
       const value = values[name], normalized = 100 * policy.weights[name] / weight
       return { name, value, weight: normalized, contribution: value === null ? 0 : normalized * value / 100 }
     })
-    const confirmation = orderEvidence(row, d.edge, d.atr, liveChange ?? closeApproach ?? null)
+    const confirmation = orderEvidence(row, d.edge, d.atr, liveChange ?? closeApproach ?? null, limits.obstacleATR)
     const score = clamp(factors.reduce((sum, factor) => sum + factor.contribution, 0) + (confirmation?.adjustment ?? 0))
     const coverage = Math.round(factors.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0))
     const rejected: RadarReason[] = []
     if (row.quoteVolume < hunter.minVolume || !Number.isFinite(row.quoteVolume)) rejected.push('turnover')
     if (row.level.touches < hunter.minTouches) rejected.push('touches')
-    if (structuralQuality.coverage !== null && structuralQuality.coverage < 80) rejected.push('quality-coverage')
+    const contacts = row.level.evidence
+    if (!contacts || contacts.validContacts < (row.boundaryType === 'trend' ? Math.max(limits.trendTouches, hunter.minTouches) : hunter.minTouches)) rejected.push('contact-history')
+    if (contacts && contacts.freshContacts < limits.freshContacts) rejected.push('stale-contacts')
+    const widthATR = contacts?.widthATR ?? (row.level.high - row.level.low) / d.atr
+    if (widthATR > limits.widthATR) rejected.push('wide-level')
+    if (structuralQuality.coverage === null || structuralQuality.coverage < limits.qualityCoverage) rejected.push('quality-coverage')
     if (structuralQuality.score < (policy.strict ? hunter.levelScore : Math.min(65, hunter.levelScore))) rejected.push('level-quality')
     const minShape = row.boundaryType === 'range' ? hunter.rangeScore : hunter.compression
     if (compression < (policy.strict ? minShape : Math.min(55, minShape))) rejected.push('no-structure')
-    if (minShape > 0) {
-      if (row.boundaryType !== 'range' && !directional) rejected.push(depths.length < 2 ? 'pullbacks-missing' : 'pullbacks')
-      if (!volatilityContracts) rejected.push(ratio === null ? 'volatility-missing' : 'expanding-volatility')
-      const currentApproach = liveChange === null ? (closeApproach ?? 0) > 0
-        : liveChange > 0.05 || (liveChange >= -0.08 && (closeApproach ?? 0) > 0)
-      if (!currentApproach) rejected.push('not-approaching')
-    }
-    if (liveChange !== null && liveChange > policy.lateATR && !directional) rejected.push('impulse')
+    if (!directional) rejected.push(depths.length < 2 ? 'pullbacks-missing' : 'pullbacks')
+    if (!volatilityContracts) rejected.push(ratio === null ? 'volatility-missing' : 'expanding-volatility')
+    const currentApproach = liveChange === null ? (closeApproach ?? 0) > 0
+      : liveChange >= -limits.retreatATR && (liveChange > limits.approachATR || (closeApproach ?? 0) > 0)
+    if (!currentApproach || (evidence?.directionShare ?? 0) < limits.directionShare
+      || row.boundaryType === 'trend' && (evidence?.priceApproachATR ?? 0) < limits.trendTravelATR) rejected.push('not-approaching')
+    if (liveChange !== null && liveChange > limits.maxApproachATR) rejected.push('impulse')
     if (row.boundaryType === 'trend' && (row.level.projection?.geometry ?? 0) < hunter.minTrendGeometry) rejected.push('geometry')
-    if (space != null && space < minimumSpace) rejected.push('limited-space')
+    const runway = confirmedRunway(row, d.edge, buffer, d.atr)
+    if (runway === null) rejected.push('unknown-runway')
+    else if (runway < limits.runwayATR || space != null && space < minimumSpace) rejected.push('limited-space')
+    if (targetDistance != null && targetDistance <= buffer) rejected.push('blocked-entry')
+    if (confirmation?.nextObstacle != null && sign * (confirmation.nextObstacle - d.edge) <= limits.obstacleATR * d.atr) rejected.push('early-obstacle')
     if (row.riskReasons?.includes('wide-spread')) rejected.push('wide-spread')
     const book = row.marketFacts?.book
     if (policy.minLiquidity && (!book?.complete || Math.min(book.bidNotional, book.askNotional) < policy.minLiquidity)) rejected.push('liquidity')
@@ -236,7 +289,10 @@ export class PreBreakoutMonitor {
         now + (isWarning(stage) ? policy.ttlMs : Math.max(policy.ttlMs, 1.5 * monitorCadence(d.distancePct)))),
       crossedAt: state.crossedAt, crossingFrom: state.crossingFrom,
       exchangeEventAt: event.exchangeEventAt ?? event.at, receivedAt: event.receivedAt ?? now, processedAt: now, source: event.source,
-      orderFlow: confirmation, structuralQuality: structuralQuality.score, structuralCoverage: structuralQuality.coverage }
+      orderFlow: confirmation, structuralQuality: structuralQuality.score, structuralCoverage: structuralQuality.coverage,
+      filterEvidence: { widthATR, independent: contacts?.validContacts ?? 0, fresh: contacts?.freshContacts ?? 0,
+        directionShare: evidence?.directionShare ?? 0, pullbackReduction: depths.length >= 2 ? shrink : null,
+        shrinkingMetrics, runwayATR: runway } }
     return { observation, transition, first, crossing, outside: d.difference < 0, visible: state.crossedAt === undefined && d.distancePct <= 2 * multiplier * held('WATCHING') }
   }
 }

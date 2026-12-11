@@ -4,25 +4,31 @@ import type { ScanRow } from '../src/analysis/types.ts'
 import { grade, hunterDefaults, qualifies } from '../src/analysis/hunter.ts'
 import { boundaryDistance, closedRadarStatus, crossedInBars, decodeRadar, episodeId, monitorCadence, PreBreakoutMonitor, priorImpulse, radarDefaults } from '../src/analysis/preBreakout.ts'
 import { leadInterval } from '../src/analysis/radarEvaluation.ts'
+import { scenario } from '../src/analysis/context.ts'
 import { summarizeRadar } from '../src/analysis/radarJournal.ts'
 
 const time = 1700001000000
 const settings = { ...hunterDefaults, freeSpace: 0, readiness: 70 }
-const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => ({
-  id: `BTCUSDT:5m:${direction}`, direction, symbol: 'BTCUSDT', frame: '5m', price: 100,
-  formation: 'horizontal', boundaryType: 'horizontal', status: 'WATCHING', volatilityPct: 0.55,
-  levelScore: 98, compressionScore: 98, consolidationScore: 0, breakoutScore: 0, factors: [], rvol: 2,
-  structure: { score: 98, direction, start: time / 1000 - 12000, end: time / 1000, low: 98, high: 101,
-    duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [],
-    evidence: { pullbacks: [2.8, 1.6, 0.7], rangeRatio: 0.7, approachATR: 0.8 } },
-  confirmed: true, signalTime: time / 1000, updatedAt: time / 1000, confluence: null, quoteVolume: 100000000,
-  change: 0, checkedAt: time, freshUntil: time + 300000, tickSize: 0.1,
-  level: { id: direction, price: direction === 'LONG' ? 100.17 : 99.83, low: direction === 'LONG' ? 100.09 : 99.75,
-    high: direction === 'LONG' ? 100.25 : 99.91, kind: direction === 'LONG' ? 'high' : 'low',
-    originalKind: direction === 'LONG' ? 'high' : 'low', createdAt: time / 1000, anchorTime: time / 1000 - 900,
-    lastTouch: time / 1000 - 300, touches: 4, reactions: 4, volumeRatio: 1, score: 98, status: 'WATCHING',
-    roleReversed: false, breakTime: null, confirmedAt: null, distancePct: 0.4, distanceATR: 0.8, frame: '5m' },
-})
+const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => {
+  const row: ScanRow = {
+    id: `BTCUSDT:5m:${direction}`, direction, symbol: 'BTCUSDT', frame: '5m', price: 100,
+    formation: 'horizontal', boundaryType: 'horizontal', status: 'WATCHING', volatilityPct: 0.55,
+    levelScore: 98, compressionScore: 98, consolidationScore: 0, breakoutScore: 0, factors: [], rvol: 2,
+    structure: { score: 98, direction, start: time / 1000 - 12000, end: time / 1000, low: 98, high: 101,
+      duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [],
+      evidence: { pullbacks: [2.8, 1.6, 0.7], rangeRatio: 0.7, approachATR: 0.8, directionShare: 0.8 } },
+    confirmed: true, signalTime: time / 1000, updatedAt: time / 1000, confluence: null, quoteVolume: 100000000,
+    change: 0, checkedAt: time, freshUntil: time + 300000, tickSize: 0.1,
+    level: { id: direction, price: direction === 'LONG' ? 100.17 : 99.83, low: direction === 'LONG' ? 100.09 : 99.75,
+      high: direction === 'LONG' ? 100.25 : 99.91, kind: direction === 'LONG' ? 'high' : 'low',
+      originalKind: direction === 'LONG' ? 'high' : 'low', createdAt: time / 1000, anchorTime: time / 1000 - 900,
+      lastTouch: time / 1000 - 300, touches: 4, reactions: 4, volumeRatio: 1, score: 98, status: 'WATCHING',
+      roleReversed: false, breakTime: null, confirmedAt: null, distancePct: 0.4, distanceATR: 0.8, frame: '5m',
+      evidence: { validContacts: 4, freshContacts: 3, widthATR: 0.3 },
+      qualityFactors: [{ name: 'geometry', value: 98, weight: 100, contribution: 98 }] },
+  }
+  return { ...row, scenario: scenario(row, [], undefined, 0.1, { high: 102, low: 98 }) }
+}
 const quote = (price: number, offset: number) => ({ symbol: 'BTCUSDT', price, at: time + offset, source: 'trade' as const })
 
 for (const direction of ['LONG', 'SHORT'] as const) test(`live radar progresses, crosses and cannot rearm the same ${direction} episode`, () => {
@@ -181,4 +187,21 @@ test('confirmation varies above the old caps and gives no score to a false or la
     assert.equal(grade(invalid, settings).confirmationScore, undefined)
     assert.notEqual(qualifies(invalid, settings, time), 'READY')
   }
+})
+
+test('strict mode never lets a high score replace a mandatory filter', () => {
+  const row = candidate()
+  const mark = quote(100.14, 1000)
+  const policy = { ...radarDefaults, weights: { level: 100, compression: 0, proximity: 0, approach: 0, contraction: 0, flow: 0, freeSpace: 0 } }
+  const observe = (item: ScanRow) => new PreBreakoutMonitor().observe(item, mark, undefined, mark.at,
+    { ...settings, compression: 0, readiness: 0 }, policy)!.observation
+  const withoutSpace = observe({ ...row, scenario: undefined })
+  assert.equal(withoutSpace.score, 98)
+  assert.equal(withoutSpace.stage, 'APPROACHING')
+  assert.ok(withoutSpace.rejected.includes('unknown-runway'))
+  const weak = observe({ ...row, structure: { ...row.structure!, evidence: { ...row.structure!.evidence!, pullbacks: [1, 3, 2.8] } } })
+  assert.ok(weak.rejected.includes('pullbacks'))
+  assert.equal(weak.stage, 'APPROACHING')
+  assert.equal(decodeRadar({ strict: false, limits: { runwayATR: 0 } }).strict, true)
+  assert.equal(decodeRadar({ limits: { runwayATR: 0 } }).limits.runwayATR, 0.25)
 })

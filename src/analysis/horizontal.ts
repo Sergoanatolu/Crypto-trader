@@ -3,6 +3,7 @@ import type { Pivot, Zone } from './types.ts'
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
 import { withLevelQuality } from './levelQuality.ts'
 import { mean } from './math.ts'
+import { confirmedCandleMark } from './breakoutEvidence.ts'
 
 // Process confirmations and candles in timestamp order. A pivot becomes available
 // only at i + radius; its wick time is an anchor, never a historical signal time.
@@ -58,6 +59,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
       const previousInside = i > 0 && sign * (bars[i - 1].close - zone.price) <= (zone.high - zone.low) / 2
       if (zone.breakTime === null && outside && previousInside && bar.time >= zone.createdAt) {
         zone.breakTime = bar.time + frameSeconds(frame); zone.breakIndex = i; zone.beyond = beyond ? 1 : 0; zone.status = 'BREAKOUT'
+        zone.breakMark = confirmedCandleMark(bar.time, zone.breakTime, bar.close)
         const baseline = volumeBaseline[i]
         zone.confirmation = { closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null,
           penetrationATR: (sign * (bar.close - zone.price) - (zone.high - zone.low) / 2) / a, preserved: 1, samples: 1 }
@@ -88,6 +90,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
         if (zone.confirmedAt !== null && i > zone.confirmedIndex && zone.leftAfterBreak && touched && !inside) {
           zone.status = 'RETEST'
           zone.retestAt = bar.time + frameSeconds(frame)
+          zone.retestMark = confirmedCandleMark(bar.time, zone.retestAt, bar.close)
           zone.leftAfterBreak = false
           if (beyond) { zone.roleReversed = true; zone.kind = zone.originalKind === 'high' ? 'low' : 'high' }
         }

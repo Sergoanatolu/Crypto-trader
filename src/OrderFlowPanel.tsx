@@ -6,7 +6,7 @@ import { formatPrice } from './prices'
 import { useSavedState } from './useSavedState'
 
 const money = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 })
-const shown = (value: number | null | undefined) => value == null ? '—' : money.format(value)
+const shown = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : money.format(value)
 const labels = { replenished: 'Поповнення', reduced: 'Зменшення', removed: 'Зникнення', 'possible-move': 'Можливе переміщення', 'short-lived': 'Короткочасна щільність' }
 const evidence = { 'traded-at-price': 'є угоди за ціною', 'possible-cancel': 'можливе скасування', unknown: 'причина невідома' }
 
@@ -31,7 +31,7 @@ export function OrderFlowPanel({ symbol, tick, enabled, visible, onHide }: {
   const [anchor, setAnchor] = useState<number | null>(null)
   const [group, setGroup] = useSavedState<number>('flow-group-v6', 1, (v) => v === 5 || v === 10 || v === 25 ? v : 1)
   const [interval, setIntervalMode] = useSavedState<number>('flow-tape-interval-v6', 0, (v) => v === 1000 || v === 3000 ? v : 0)
-  const [density, setDensity] = useSavedState('flow-density-v6', 100000, (v) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 100000)
+  const [density, setDensity] = useSavedState('flow-density-v6', 0, (v) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0)
   const [minTrade, setMinTrade] = useSavedState('flow-tape-min-v6', 0, (v) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0)
   const threshold = useRef(density)
   useEffect(() => { threshold.current = density }, [density])
@@ -47,16 +47,17 @@ export function OrderFlowPanel({ symbol, tick, enabled, visible, onHide }: {
   const max = Math.max(1, ...bids.map((row) => row.notional), ...asks.map((row) => row.notional))
   const spread = book && book.asks[0] && book.bids[0] ? book.asks[0][0] - book.bids[0][0] : null
   const depthRow = (side: 'bid' | 'ask', row: { price: number; notional: number }) => (
-    <div key={row.price} className={`depth-row ${side}${row.notional >= density ? ' density' : ''}`}>
+    <div key={row.price} className={`depth-row ${side}${screen?.flow?.densities.some((wall) => wall.side === side
+      && groupDepth([[wall.price, wall.quantity]], side, step)[0]?.price === row.price) ? ' density' : ''}`}>
       <i aria-hidden="true" style={{ width: `${100 * row.notional / max}%` }} />
-      <span>{formatPrice(row.price)}</span><strong>{shown(row.notional)}</strong>
+      <span title={formatPrice(row.price)}>{formatPrice(row.price)}</span><strong title={`${shown(row.notional)} USDT`}>{shown(row.notional)}</strong>
     </div>
   )
   return <section ref={panel} hidden={!visible} className="order-flow-panel" aria-label={`Стакан та угоди ${symbol}`}>
     <header><strong>Стакан · {symbol}</strong><div><PanelFullscreen target={panel} title="Стакан і стрічка на весь екран" /><button onClick={onHide}>Сховати</button></div></header>
     <div className="flow-options">
       <label>Група, тіки <select value={group} disabled={!tick} onChange={(e) => setGroup(Number(e.target.value))}>{[1, 5, 10, 25].map((value) => <option key={value}>{value}</option>)}</select></label>
-      <label>Щільність від ₮ <input type="number" min="0" value={density} onChange={(e) => setDensity(Math.max(0, Number(e.target.value)))} /></label>
+      <label>Мінімум ₮ (0 — авто) <input type="number" min="0" value={density} onChange={(e) => setDensity(Math.max(0, Number(e.target.value)))} /></label>
       <button aria-pressed={anchor === null} disabled={!book} onClick={() => setAnchor(anchor === null ? book!.mid : null)}>Автоцентр</button>
     </div>
     <div className="flow-meta" data-book-ready={Boolean(book)}>
@@ -82,6 +83,7 @@ export function OrderFlowPanel({ symbol, tick, enabled, visible, onHide }: {
       {tape.map((row) => <div key={row.id} className={`flow-trade ${row.side}`}><span>{new Date(row.at).toLocaleTimeString('uk-UA')} {row.side === 'buy' ? 'Куп.' : 'Прод.'}</span><span>{formatPrice(row.price)}</span><strong>{shown(row.notional)}{row.count > 1 ? ` ×${row.count}` : ''}</strong></div>)}
     </div>
     <details className="flow-densities"><summary>Щільності та зміни</summary>
+      {screen?.flow && <p>Пороги USDT · BID {shown(screen.flow.thresholds.bid)} · ASK {shown(screen.flow.thresholds.ask)}</p>}
       {screen?.tapeLive && screen.flow?.absorption && <p>Ознаки поглинання · {screen.flow.absorption.holdingSide.toUpperCase()}</p>}
       {screen?.flow?.densities.slice(0, 8).map((wall) => <p key={`${wall.side}:${wall.price}`}>{wall.side.toUpperCase()} {formatPrice(wall.price)} · {shown(wall.initialQuantity * wall.price)} → {shown(wall.notional)} ₮ · {Math.floor((screen.at - wall.firstSeen) / 1000)} с · {wall.distancePct.toFixed(2)}%</p>)}
       {screen?.changes.slice(0, 10).map((event, i) => <p key={`${event.at}:${event.price}:${i}`}>{labels[event.kind]} · {formatPrice(event.price)}{event.to ? ` → ${formatPrice(event.to)}` : ''} · {shown(event.notional)} ₮{event.evidence ? ` · ${evidence[event.evidence]}` : ''}</p>)}
