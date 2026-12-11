@@ -26,8 +26,9 @@ try {
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
   const selection = page.locator('button.scanner-table-row').first()
   if (await selection.count()) {
+    const symbol = await selection.getAttribute('data-symbol')
     await selection.click()
-    await expect(page.locator('.hunter-detail')).toContainText('Стежити за рівнем')
+    await expect(page.locator('.local-chart-tools strong')).toHaveText(symbol)
   }
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
   mkdirSync('artifacts', { recursive: true })

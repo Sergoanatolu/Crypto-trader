@@ -11,14 +11,15 @@ export class OrderBookSync {
   readonly wallThreshold: number
   constructor(wallThreshold = 100000) { this.wallThreshold = wallThreshold }
   snapshot(snapshot: DepthSnapshot) {
-    if (!Number.isFinite(snapshot.lastUpdateId) || !Array.isArray(snapshot.bids) || !Array.isArray(snapshot.asks)) throw new Error('Invalid snapshot')
+    if (!Number.isSafeInteger(snapshot.lastUpdateId) || !Array.isArray(snapshot.bids) || !Array.isArray(snapshot.asks)) throw new Error('Invalid snapshot')
     this.bids.clear(); this.asks.clear(); this.update(this.bids, snapshot.bids); this.update(this.asks, snapshot.asks)
     this.coveredBidMin = Math.min(...this.bids.keys()); this.coveredAskMax = Math.max(...this.asks.keys())
     this.lastId = snapshot.lastUpdateId; this.initialized = true; this.bridged = false; this.ready = false
     const pending = this.buffer; this.buffer = []; for (const delta of pending) this.delta(delta)
   }
   delta(delta: DepthDelta) {
-    if (![delta.U, delta.u, delta.pu, delta.E].every(Number.isFinite) || !Array.isArray(delta.b) || !Array.isArray(delta.a)) throw new Error('Invalid depth delta')
+    if (![delta.U, delta.u, delta.pu].every(Number.isSafeInteger) || delta.U > delta.u || delta.pu >= delta.u
+      || !Number.isFinite(delta.E) || !Array.isArray(delta.b) || !Array.isArray(delta.a)) throw new Error('Invalid depth delta')
     if (!this.initialized) { this.buffer.push(delta); if (this.buffer.length > 2000) throw new Error('Snapshot buffer overflow'); return }
     if (delta.u < this.lastId || (this.bridged && delta.u === this.lastId)) return
     const overlapsSnapshot = delta.U <= this.lastId && delta.u >= this.lastId
@@ -40,8 +41,11 @@ export class OrderBookSync {
       this.ready = false
       throw new Error('Depth cache limit; resnapshot required')
     }
+    if (!this.bids.size || !this.asks.size || Math.max(...this.bids.keys()) >= Math.min(...this.asks.keys())) {
+      this.ready = false
+      throw new Error('Empty or crossed book')
+    }
     this.lastId = delta.u; this.bridged = true; this.ready = true; this.lastEventAt = Date.now(); this.walls = this.walls.slice(-100)
-    this.view()
   }
   private update(map: Map<number, number>, rows: [string, string][]) {
     for (const [p, q] of rows) { const price = Number(p), quantity = Number(q); if (!(price > 0) || !Number.isFinite(quantity) || quantity < 0) throw new Error('Invalid book level'); if (quantity === 0) map.delete(price); else map.set(price, quantity) }

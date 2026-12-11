@@ -3,6 +3,7 @@ import { clamp } from './math.ts'
 import type { Bar } from '../levels.ts'
 import type { Factor, ScanRow, Setup } from './types.ts'
 import type { PriceEvent } from './hotStreams.ts'
+import { orderEvidence } from './orderEvidence.ts'
 
 export type EarlyStage = 'WATCHING' | 'APPROACHING' | 'PRE_BREAKOUT' | 'IMMINENT'
 export type RadarStage = EarlyStage | 'CROSSED' | 'LATE'
@@ -31,6 +32,7 @@ export type RadarObservation = {
   buffer: number; score: number; coverage: number; factors: Factor[]; rejected: string[]
   firstAt: number; warningAt?: number; validUntil: number; crossedAt?: number; crossingFrom?: number
   exchangeEventAt: number; receivedAt: number; processedAt: number; source: PriceEvent['source']
+  orderFlow?: ReturnType<typeof orderEvidence>
 }
 type Episode = {
   stage?: RadarStage; first: Partial<Record<RadarStage, number>>
@@ -182,7 +184,8 @@ export class PreBreakoutMonitor {
       const value = values[name], normalized = 100 * policy.weights[name] / weight
       return { name, value, weight: normalized, contribution: value === null ? 0 : normalized * value / 100 }
     })
-    const score = factors.reduce((sum, factor) => sum + factor.contribution, 0)
+    const confirmation = orderEvidence(row, d.edge, d.atr, liveChange ?? closeApproach ?? null)
+    const score = clamp(factors.reduce((sum, factor) => sum + factor.contribution, 0) + (confirmation?.adjustment ?? 0))
     const coverage = Math.round(factors.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0))
     const rejected: string[] = []
     if (row.quoteVolume < hunter.minVolume || !Number.isFinite(row.quoteVolume)) rejected.push('turnover')
@@ -222,7 +225,8 @@ export class PreBreakoutMonitor {
         : Math.min(state.first.PRE_BREAKOUT, state.first.IMMINENT ?? Infinity), validUntil: Math.min(row.freshUntil ?? Infinity,
         now + (isWarning(stage) ? policy.ttlMs : Math.max(policy.ttlMs, 1.5 * monitorCadence(d.distancePct)))),
       crossedAt: state.crossedAt, crossingFrom: state.crossingFrom,
-      exchangeEventAt: event.exchangeEventAt ?? event.at, receivedAt: event.receivedAt ?? now, processedAt: now, source: event.source }
+      exchangeEventAt: event.exchangeEventAt ?? event.at, receivedAt: event.receivedAt ?? now, processedAt: now, source: event.source,
+      orderFlow: confirmation }
     return { observation, transition, first, crossing, outside: d.difference < 0, visible: state.crossedAt === undefined && d.distancePct <= 2 * multiplier * held('WATCHING') }
   }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, qualifies, type HunterMode } from './analysis/hunter'
+import { dataCurrent, decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
 import { scanFrames } from './analysis/config'
 import { appendRecords, readRecords, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import { decodeRadar, isWarning, radarDefaults } from './analysis/preBreakout'
@@ -10,7 +10,7 @@ import { decodeScannerSettings } from './analysis/scannerSettings'
 import type { Direction, ScanMarket, ScanRow, Status } from './analysis/types'
 import { capturedFacts, type LiveFacts } from './market/facts'
 import { subscribeBookFacts } from './market/bookFeed'
-import { SetupDiagnostics } from './SetupDiagnostics'
+import { OrderFlowPanel, PanelFullscreen } from './OrderFlowPanel'
 import { MarketList } from './MarketList'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
@@ -77,17 +77,16 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [radarDraft, setRadarDraft] = useState(radarPolicy)
   const [legacy] = useSavedState('vanta-scanner-v2', decodeScannerSettings(null), decodeScannerSettings)
   const [geometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
-  const [watch, setWatch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
+  const [watch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
   const [mode, setMode] = useState<HunterMode>('READY')
   const [listMode, setListMode] = useState<'markets' | 'signals'>('markets')
   const [direction, setDirection] = useSavedState<'ALL' | Direction>('breakout-hunter-direction-v5', 'ALL', (value) => value === 'LONG' || value === 'SHORT' ? value : 'ALL')
   const [query, setQuery] = useState('')
   const [running, setRunning] = useState(false)
-  const needsBook = running && radarPolicy.minLiquidity > 0
-  useEffect(() => {
-    if (needsBook) return subscribeBookFacts(selectedSymbol)
-  }, [needsBook, selectedSymbol])
+  const [showFlow, setShowFlow] = useSavedState('workspace-order-flow-v6', true, (value) => value !== false)
+  const [showList, setShowList] = useSavedState('workspace-scanner-list-v6', true, (value) => value !== false)
+  const [showChart, setShowChart] = useSavedState('workspace-chart-v6', true, (value) => value !== false)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState('')
   const [cooldown, setCooldown] = useState(0)
@@ -100,6 +99,28 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [radarSummary, setRadarSummary] = useState<ReturnType<typeof summarizeRadar> | null>(null)
   const worker = useRef<Worker | null>(null), audio = useRef<AudioContext | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const sidebar = useRef<HTMLElement>(null)
+  const candidateEntries = useRef(entries)
+  useEffect(() => { candidateEntries.current = entries }, [entries])
+  useEffect(() => {
+    if (!running) return
+    const feeds = new Map<string, () => void>()
+    const prioritize = () => {
+      const at = Date.now()
+      const rows = Object.values(candidateEntries.current).flat().filter((row) => row.symbol !== selectedSymbol && dataCurrent(row, at)
+        && isPreBreakout(row) && row.level.touches >= policy.minTouches && row.levelScore >= Math.min(65, policy.levelScore)
+        && row.level.distancePct > 0 && row.level.distancePct <= 0.8
+        && (!row.radar || row.radar.validUntil >= at && row.radar.crossedAt === undefined))
+      rows.sort((a, b) => Number(isWarning(b.status)) - Number(isWarning(a.status))
+        || b.levelScore - a.levelScore || a.level.distancePct - b.level.distancePct)
+      const wanted = new Set([...new Set(rows.map((row) => row.symbol))].slice(0, 2))
+      for (const [symbol, stop] of feeds) if (!wanted.has(symbol)) { stop(); feeds.delete(symbol) }
+      for (const symbol of wanted) if (!feeds.has(symbol)) feeds.set(symbol, subscribeBookFacts(symbol))
+    }
+    const interval = setInterval(prioritize, 15000)
+    prioritize()
+    return () => { clearInterval(interval); for (const stop of feeds.values()) stop() }
+  }, [running, selectedSymbol, policy.levelScore, policy.minTouches])
   const displayed = useRef(new Set<string>())
   const latest = useRef({ markets, policy, radarPolicy, geometry, alertPolicy, watch })
   useEffect(() => { latest.current = { markets, policy, radarPolicy, geometry, alertPolicy, watch } }, [markets, policy, radarPolicy, geometry, alertPolicy, watch])
@@ -248,6 +269,9 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       </select></label>
       <button disabled={!markets.length} onClick={() => { if (!running) setListMode('signals'); setRunning(!running) }}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button>
       <button aria-expanded={configuring} onClick={() => setConfiguring((value) => !value)}>Налаштування</button>
+      <button aria-pressed={showList} onClick={() => setShowList(!showList)}>Список</button>
+      <button aria-pressed={showChart} onClick={() => setShowChart(!showChart)}>Графік</button>
+      <button aria-pressed={showFlow} onClick={() => setShowFlow(!showFlow)}>Стакан і стрічка</button>
       <span className="hunter-feed">{connection} · {progress?.coveredPairs ?? 0}/{markets.length} пар</span>
     </header>
     <div className="scanner-progress" role="status" data-processing-lag={progress?.processingLagMs}
@@ -272,7 +296,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       <div className="scanner-filter-grid">
         <label><input type="checkbox" checked={radarDraft.strict} onChange={(e) => setRadarDraft({ ...radarDraft, strict: e.target.checked })} />Суворий радар</label>
         {([
-          ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум ліквідності з кожного боку, USDT (стакан вибраної пари)'],
+          ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум ліквідності з кожного боку, USDT'],
           ['ttlMs', 'Термін актуальності ціни, мс'], ['tickBuffer', 'Буфер підтвердження, тіки'], ['lateATR', 'Запізнілий вхід, ATR'],
         ] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min="0" step="any" value={radarDraft[key]}
           onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, [key]: e.target.valueAsNumber }) }} /></label>)}
@@ -328,11 +352,12 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       <button onClick={() => { setPolicy(decodeHunter(draft)); setRadarPolicy(decodeRadar(radarDraft)); setConfiguring(false) }}>Зберегти профіль</button>
       <button onClick={() => { setDraft(hunterDefaults); setRadarDraft(radarDefaults) }}>Початкові значення</button>
     </div>}
-    <div className="hunter-grid">
-      <aside className="hunter-list">
+    <div className={`hunter-grid${showList ? '' : ' no-scanner-list'}${showChart ? '' : ' no-chart'}`}>
+      <aside className="hunter-list" ref={sidebar} hidden={!showList}>
         <div className="hunter-list-tabs" role="group" aria-label="Ліва панель">
           <button aria-pressed={listMode === 'markets'} onClick={() => setListMode('markets')}>Пари</button>
           <button aria-pressed={listMode === 'signals'} onClick={() => setListMode('signals')}>Ситуації</button>
+          <PanelFullscreen target={sidebar} title="Список на весь екран" />
         </div>
         <div className="hunter-panel-list" hidden={listMode !== 'markets'}>
           <MarketList markets={markets} selected={selectedSymbol} onSelect={(symbol) => { setSelected(null); onSelectMarket(symbol) }} />
@@ -349,31 +374,19 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
               <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row)?.toFixed(1) ?? '—'}/100</span>
-              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : row.signalTime * 1000, now)}</small>
+              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : row.signalTime * 1000, now)}
+                {isWarning(row.status) && row.radar?.orderFlow?.supports && ' · Потік підтримує підхід'}
+              </small>
             </button>)}
           </div>
         </div>
         </>}
       </aside>
-      <div className="hunter-chart">{children}</div>
-      {listMode === 'signals' && <aside className="hunter-detail">
-        {focused ? <>
-          <strong>{focused.symbol} · {focused.frame} · {focused.direction}</strong>
-          <p>{focused.formation} · {statusLabels[focused.status] ?? focused.status}</p>
-          <button aria-pressed={watch.includes(focused.id)} onClick={() => setWatch((previous) => previous.includes(focused.id)
-            ? previous.filter((id) => id !== focused.id) : [...previous, focused.id])}>{watch.includes(focused.id) ? 'Не стежити' : 'Стежити за рівнем'}</button>
-          <SetupDiagnostics setup={focused} />
-          {focused.radar && <details open>
-            <summary>{isWarning(focused.status) ? `Готовність до пробою · ${focused.radar.score.toFixed(1)}/100` : 'Дані спостереження'}</summary>
-            <p>Ціна {formatPrice(focused.livePrice ?? focused.price)} · межа {formatPrice(focused.radar.edge)} · {focused.radar.distancePct.toFixed(2)}% / {focused.radar.distanceATR.toFixed(2)} ATR{focused.radar.insideZone ? ' · у зоні' : ''}</p>
-            <p>Якість {focused.levelScore}/100 · дотики {focused.level.touches} · покриття {focused.radar.coverage}%</p>
-            <p>Перша поява {new Date(focused.radar.firstAt).toLocaleTimeString('uk-UA')} · ціна оновлена {new Date(focused.radar.exchangeEventAt).toLocaleTimeString('uk-UA')}</p>
-            <p>Вільний простір {focused.scenario?.freeSpacePct?.toFixed(2) ?? '—'}% · буфер {formatPrice(focused.radar.buffer)}</p>
-            <p>Відкритий інтерес {focused.marketFacts?.analytics?.oi != null ? 'є' : '—'} · CVD {focused.marketFacts?.analytics?.cvdImbalance != null ? 'є' : '—'} · стакан {focused.marketFacts?.book?.complete ? 'є' : '—'}</p>
-          </details>}
-          <p>Обсяг за 24 год {formatPrice(focused.quoteVolume)} USDT · RVOL {focused.rvol?.toFixed(2) ?? 'N/A'}</p>
-        </> : <p>Виберіть ситуацію, щоб переглянути рівень, оцінки й ризики.</p>}
-      </aside>}
+      <div className="hunter-chart" hidden={!showChart}>{children}</div>
+      <aside className="flow-column" hidden={!showFlow}>
+      <OrderFlowPanel key={selectedSymbol} symbol={selectedSymbol} tick={markets.find((market) => market.symbol === selectedSymbol)?.tickSize}
+        enabled={showFlow || (running && radarPolicy.minLiquidity > 0)} visible={showFlow} onHide={() => setShowFlow(false)} />
+      </aside>
     </div>
     {noticeVisible && notice && <div className="scanner-notices hunter-notice" role="status">
       {notice.symbol} · {notice.frame} · {notice.direction} · {statusLabels[notice.status] ?? notice.status} · {formatPrice(notice.level.price)}

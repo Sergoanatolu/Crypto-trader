@@ -7,6 +7,7 @@ import { decodeScannerSettings } from './analysis/scannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
 import { edgeAt } from './analysis/hunter'
+import { capturedFacts, type LiveFacts } from './market/facts'
 
 const defaultLayers = { horizontal: true, trends: true, compression: true, consolidation: true, signals: true, minScore: 35, maxLevels: 8 }
 function decodeLayers(value: unknown) {
@@ -22,6 +23,16 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
   const canvas = useRef<HTMLCanvasElement>(null), [report, setReport] = useState<Report | null>(null)
   const [layers] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
   const focusedOnce = useRef<string | undefined>(undefined)
+  const depth = useRef<LiveFacts['book']>(undefined)
+  useEffect(() => {
+    depth.current = capturedFacts().find((facts) => facts.symbol === symbol)?.book
+    const update = (event: Event) => {
+      const facts = (event as CustomEvent<LiveFacts>).detail
+      if (facts.symbol === symbol) depth.current = facts.book
+    }
+    window.addEventListener('breakout-market-facts', update)
+    return () => window.removeEventListener('breakout-market-facts', update)
+  }, [symbol])
   const snapshot = useRef({ report, layers, focusId, focusSetup })
   useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup } }, [report, layers, focusId, focusSetup])
   useEffect(() => {
@@ -56,15 +67,27 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
     if (!element || !ctx) return
     let animation = 0
     let drawnState: typeof snapshot.current | undefined
+    let drawnBook: LiveFacts['book']
     let previousViewport = ''
     const render = () => {
       const w = api.chart.timeScale().width(), h = api.chart.panes()[0].getHeight(), dpr = window.devicePixelRatio || 1
       const range = api.chart.timeScale().getVisibleLogicalRange()
+      const book = depth.current && Date.now() - depth.current.receivedAt <= 5000 ? depth.current : undefined
       const viewport = `${w}:${h}:${dpr}:${range?.from}:${range?.to}:${api.candles.coordinateToPrice(0)}:${api.candles.coordinateToPrice(h)}`
-      if (drawnState === snapshot.current && previousViewport === viewport) { animation = requestAnimationFrame(render); return }
-      drawnState = snapshot.current; previousViewport = viewport
+      if (drawnState === snapshot.current && previousViewport === viewport && drawnBook === book) { animation = requestAnimationFrame(render); return }
+      drawnState = snapshot.current; previousViewport = viewport; drawnBook = book
       if (element.width !== Math.round(w * dpr) || element.height !== Math.round(h * dpr)) { element.width = Math.round(w * dpr); element.height = Math.round(h * dpr); element.style.width = `${w}px`; element.style.height = `${h}px` }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h)
+      for (const wall of book?.densities?.slice(0, 6) ?? []) {
+        const py = api.candles.priceToCoordinate(wall.price)
+        if (py == null || py < 0 || py > h) continue
+        const color = wall.side === 'bid' ? '#5cc4a1' : '#e78b79'
+        const x = Math.max(0, w - 155)
+        ctx.strokeStyle = color
+        ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(x, py); ctx.lineTo(w, py); ctx.stroke(); ctx.setLineDash([])
+        ctx.font = '10px monospace'; ctx.fillStyle = color
+        ctx.fillText(`${wall.side.toUpperCase()} ${(wall.notional / 1000).toFixed(0)}k USDT`, x + 4, py - 3)
+      }
       const { report: r, layers: l, focusId: focus, focusSetup: focusRow } = snapshot.current
       if (r || focusRow) {
         const labelRows: number[] = []

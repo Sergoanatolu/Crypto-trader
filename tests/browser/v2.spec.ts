@@ -63,9 +63,13 @@ test('chart has no market data or analysis buttons and drawings still persist', 
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('vanta-drawings-v2-BTCUSDT') ?? '[]'))
   expect(saved.some((s: { tool: string }) => s.tool === 'ray')).toBe(true)
 })
-test('the scanner opens a depth stream only when its liquidity filter is enabled, and clears gaps', async ({ context, page }) => {
+test('selected depth and tape synchronize, clear gaps and stop when the panel is hidden', async ({ context, page }) => {
   let depth: WebSocketRoute | undefined
-  await provider(context, { socket: (socket) => { if (socket.url().includes('@depth')) { depth = socket; socket.send(JSON.stringify({ U: 99, u: 101, pu: 98, E: Date.now(), b: [['47000', '20']], a: [] })) } } })
+  let tape: WebSocketRoute | undefined
+  await provider(context, { socket: (socket) => {
+    if (socket.url().includes('btcusdt@depth')) { depth = socket; socket.send(JSON.stringify({ U: 99, u: 101, pu: 98, E: Date.now(), b: [['47000', '20']], a: [] })) }
+    if (socket.url().includes('btcusdt@aggTrade')) tape = socket
+  } })
   await context.addInitScript(() => {
     window.addEventListener('breakout-market-facts', (event) => {
       const { symbol, book } = (event as CustomEvent).detail
@@ -73,22 +77,28 @@ test('the scanner opens a depth stream only when its liquidity filter is enabled
     })
   })
   await page.goto('./')
-  const start = page.getByRole('button', { name: 'Сканувати всі пари', exact: true })
-  await start.click()
-  await expect(page.locator('.scanner-progress')).toContainText('2/2')
-  expect(depth).toBeUndefined()
-  await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
-  await page.getByLabel(/Мінімум ліквідності/).fill('100')
-  await page.getByRole('button', { name: 'Зберегти профіль' }).click()
-  const root = page.locator('html')
+  const root = page.locator('html'), panel = page.getByRole('region', { name: 'Стакан та угоди BTCUSDT' })
   await expect(root).toHaveAttribute('data-test-book', 'true')
+  await expect(panel.locator('.bid').first()).toBeVisible()
+  await expect(panel.locator('.ask').first()).toBeVisible()
+  tape!.send(JSON.stringify({ e: 'aggTrade', s: 'BTCUSDT', a: 1, T: Date.now(), p: '47100', q: '1', nq: '1', m: false }))
+  await expect(panel.locator('.flow-trade.buy')).toHaveCount(1)
+  tape!.send(JSON.stringify({ e: 'aggTrade', s: 'BTCUSDT', a: 3, T: Date.now(), p: '47000', q: '2', nq: '2', m: true }))
+  await expect(panel.locator('.flow-trade.buy')).toHaveCount(0)
+  await expect(panel.locator('.flow-trade.sell')).toHaveCount(1)
   const first = depth!
   depth!.send(JSON.stringify({ U: 104, u: 105, pu: 999, E: Date.now(), b: [], a: [] }))
   await expect(root).toHaveAttribute('data-test-book', 'missing')
   await expect.poll(() => depth !== first).toBe(true)
   await expect(root).toHaveAttribute('data-test-book', 'true')
-  await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
+  await panel.getByRole('button', { name: 'Сховати', exact: true }).click()
   await expect(root).toHaveAttribute('data-test-book', 'missing')
+  await expect(panel).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETH')
+  await page.locator('.market-list .market-row').filter({ hasText: 'ETHUSDT' }).click()
+  await page.getByRole('button', { name: 'Стакан і стрічка', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Стакан та угоди ETHUSDT' })).toBeVisible()
+  await expect(page.locator('.local-chart-tools strong')).toHaveText('ETHUSDT')
 })
 
 test('ticker warning and trade crossing reach the UI before the global cycle finishes', async ({ context, page }) => {

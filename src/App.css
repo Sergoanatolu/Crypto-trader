@@ -184,22 +184,48 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .hunter-rvol { position:absolute; z-index:4; left:14px; bottom:29px; background:#151e18e8; padding:4px 7px; border-radius:3px; color:#b4c4b8; font-size:11px; pointer-events:none; }
 .chart-ruler { position:absolute; z-index:5; pointer-events:none; overflow:hidden; }
 .chart-ruler-value { position:absolute; display:block; padding:4px 7px; border:1px solid currentColor; border-radius:4px; background:#141c17; font-size:12px; font-weight:700; white-space:nowrap; }
-.hunter-detail { flex:0 0 270px; overflow:auto; padding:14px; border-left:1px solid #344139; font-size:12px; scrollbar-color:#3c493c transparent; }
-.hunter-detail .setup-diagnostics { font-size:12px; }
-.hunter-detail p { line-height:1.5; }
 .hunter-settings { padding:12px; border-bottom:1px solid #344139; max-height:42vh; overflow:auto; }
 .hunter-settings fieldset { margin:8px 0; border:1px solid #344139; }
 .hunter-settings label { margin-right:8px; }
 .hunter-notice { padding:8px 12px; }
 .hunter-statistics { overflow:auto; flex:1; min-height:0; }
 .hunter-statistics > details { padding:12px 20px; }
-@media(max-width:1000px) { .hunter-detail { flex-basis:205px; padding:8px; } .hunter-list { width:220px; } }
+.hunter-list[hidden], .hunter-chart[hidden], .flow-column[hidden], .order-flow-panel[hidden] { display:none; }
+.hunter-list:fullscreen, .order-flow-panel:fullscreen { width:100%; max-width:none; background:#131916; color:var(--cream); padding:16px; }
+.hunter-list-tabs button:last-child { margin-left:auto; display:grid; place-items:center; }
+.flow-column { width:340px; min-width:265px; max-width:46vw; resize:horizontal; flex:none; direction:rtl; overflow:auto; border-left:1px solid #344139; background:#131916; }
+.flow-column > * { direction:ltr; }
+.order-flow-panel { font-size:11px; font-variant-numeric:tabular-nums; }
+.order-flow-panel header { display:flex; align-items:center; justify-content:space-between; gap:7px; padding:8px; border-bottom:1px solid #344139; }
+.order-flow-panel header div { display:flex; align-items:center; gap:5px; }
+.order-flow-panel header button { display:grid; place-items:center; padding:3px 5px; }
+.flow-options { display:flex; flex-wrap:wrap; gap:7px; padding:6px 8px; }
+.flow-options label { display:flex; align-items:center; gap:4px; }
+.flow-options input { width:78px; }
+.flow-meta { color:#b5c8bb; padding:4px 8px; }
+.flow-columns,.depth-row,.flow-trade { display:flex; position:relative; justify-content:space-between; gap:8px; padding:2px 8px; }
+.flow-columns { color:#9aaca0; border-bottom:1px solid #344139; }
+.depth-row { isolation:isolate; }
+.depth-row i { position:absolute; z-index:-1; right:0; top:0; bottom:0; background:currentColor; opacity:.12; }
+.depth-row.density i { opacity:.28; }
+.depth-row.bid,.flow-trade.buy { color:#84d6bb; }
+.depth-row.ask,.flow-trade.sell { color:#f0a08e; }
+.depth-mid { padding:4px 8px; color:#f5e3c8; font-weight:700; border-block:1px solid #354237; }
+.depth-mid span { float:right; color:#9aaca0; }
+.flow-tape { max-height:190px; overflow:auto; }
+.order-flow-panel:fullscreen { overflow:auto; }
+.order-flow-panel:fullscreen .flow-tape { max-height:35vh; }
+.flow-densities { padding:8px; }
+@media(max-width:1000px) { .hunter-list { width:220px; } }
 @media(max-width:760px) {
   .hunter-host .terminal-nav { flex-wrap:wrap; gap:3px; }
   .hunter-brand { flex-basis:100%; }
   .hunter-workspace { overflow:auto; }
   .hunter-grid { flex:1 0 auto; display:grid; grid-template-columns:1fr; grid-template-rows:195px minmax(360px,60vh) auto; }
+  .hunter-grid.no-scanner-list { grid-template-rows:minmax(360px,60vh) auto; }
+  .hunter-grid.no-chart { grid-template-rows:195px auto; }
+  .hunter-grid.no-chart.no-scanner-list { grid-template-rows:auto; }
   .hunter-list { width:100%; min-width:0; max-width:none; resize:none; }
-  .hunter-detail { padding:12px; border-left:0; }
+  .flow-column { width:100%; min-width:0; max-width:none; resize:none; }
   .hunter-feed { margin-left:0; }
 }

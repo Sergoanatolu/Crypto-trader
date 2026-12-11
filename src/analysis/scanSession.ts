@@ -153,7 +153,9 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           && !!old && monitorCadence(old.distancePct) <= cadence) continue
         checkedQuotes.set(id, now)
         const market = liveMarkets.get(event.symbol)
-        const contextual = enrichSetup(candidate, liveFacts.get(event.symbol), cfg, Math.min(event.at, now))
+        const facts = liveFacts.get(event.symbol)
+        const currentFacts = facts?.book && now - facts.book.receivedAt > 5000 ? { ...facts, book: undefined } : facts
+        const contextual = enrichSetup(candidate, currentFacts, cfg, Math.min(event.at, now))
         const model: ScanRow = { ...candidate, ...contextual, quoteVolume: market?.quoteVolume ?? candidate.quoteVolume }
         const prior = !seeding && previous && (previous.at < event.at || orderedTrade) && event.at - previous.at <= radarPolicy.ttlMs ? previous : undefined
         const result = monitor.observe(model, event, prior, now, policy, radarPolicy, !seeding && !gapGuard.has(key), trend)
