@@ -68,14 +68,32 @@ test('missing OI remains N/A, flow panes are synchronized, and drawings still pe
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('vanta-drawings-v2-BTCUSDT') ?? '[]'))
   expect(saved.some((s: { tool: string }) => s.tool === 'ray')).toBe(true)
 })
-test('order book bridges buffered deltas and resynchronizes on a gap', async ({ context, page }) => {
+test('the scanner opens a depth stream only when its liquidity filter is enabled, and clears gaps', async ({ context, page }) => {
   let depth: WebSocketRoute | undefined
   await provider(context, { socket: (socket) => { if (socket.url().includes('@depth')) { depth = socket; socket.send(JSON.stringify({ U: 99, u: 101, pu: 98, E: Date.now(), b: [['47000', '20']], a: [] })) } } })
-  await page.goto('./'); await page.getByRole('button', { name: 'Ліквідність', exact: true }).click()
-  await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано')
+  await context.addInitScript(() => {
+    window.addEventListener('breakout-market-facts', (event) => {
+      const { symbol, book } = (event as CustomEvent).detail
+      if (symbol === 'BTCUSDT') document.documentElement.dataset.testBook = book ? String(book.complete) : 'missing'
+    })
+  })
+  await page.goto('./')
+  const start = page.getByRole('button', { name: 'Сканувати всі пари', exact: true })
+  await start.click()
+  await expect(page.locator('.scanner-progress')).toContainText('2/2')
+  expect(depth).toBeUndefined()
+  await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
+  await page.getByLabel(/Мінімум ліквідності/).fill('100')
+  await page.getByRole('button', { name: 'Зберегти профіль' }).click()
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-test-book', 'true')
+  const first = depth!
   depth!.send(JSON.stringify({ U: 104, u: 105, pu: 999, E: Date.now(), b: [], a: [] }))
-  await expect(page.locator('.liquidity-panel')).toContainText('Розрив')
-  await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано', { timeout: 10000 })
+  await expect(root).toHaveAttribute('data-test-book', 'missing')
+  await expect.poll(() => depth !== first).toBe(true)
+  await expect(root).toHaveAttribute('data-test-book', 'true')
+  await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
+  await expect(root).toHaveAttribute('data-test-book', 'missing')
 })
 
 test('ticker warning and trade crossing reach the UI before the global cycle finishes', async ({ context, page }) => {

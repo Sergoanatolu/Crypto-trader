@@ -6,7 +6,6 @@ import { scoreFactors } from '../analysis/scoring.ts'
 import { clamp } from '../analysis/math.ts'
 import { withLevelQuality } from '../analysis/levelQuality.ts'
 import { setupQuality } from '../analysis/radar.ts'
-import type { DensityTracker } from './orderFlow.ts'
 export type LiveFacts = {
   symbol: string;
   analytics?: { availableAt: number; oi: number | null; oiTime: number | null; oiChangePer5m: number | null; oiIntervalMinutes: number | null; cvdImbalance: number | null; relativeStrengthPct: number | null; correlation: number | null; fundingRate: number | null; nextFundingAt: number | null; source: string };
@@ -20,13 +19,14 @@ export function publishAnalyticsFacts(data: MarketAnalyticsData) {
   const cvdImbalance = last.length >= 20 && last.every((p) => p.delta !== null) && volume > 0 ? last.reduce((s, p) => s + p.delta!, 0) / volume : null
   publish({ symbol: data.symbol, analytics: { availableAt: data.receivedAt, oi: data.oi, oiTime: data.oiTime, oiChangePer5m: interval ? data.oiChangesPct[interval]! * 5 / interval : null, oiIntervalMinutes: interval ?? null, cvdImbalance, relativeStrengthPct: data.context.relativeStrengthPct, correlation: data.context.correlation, fundingRate: data.fundingRate, nextFundingAt: data.nextFundingAt, source: data.cvdSource } })
 }
-export function publishBookFacts(symbol: string, view: BookView, flow?: ReturnType<DensityTracker['observe']>) {
+export function clearBookFacts(symbol: string) {
+  if (captured.get(symbol)?.book) publish({ symbol, book: undefined })
+}
+export function publishBookFacts(symbol: string, view: BookView) {
   const rangePct = analysisConfig.model.liveFacts.referenceBandPct, complete = view.ready && view.rangePct >= rangePct
   const low = view.mid * (1 - rangePct / 100), high = view.mid * (1 + rangePct / 100)
   const spreadPct = view.bids.length && view.asks.length ? 100 * (view.asks[0][0] - view.bids[0][0]) / view.mid : undefined
-  const stability = flow?.tapeReady && flow.windowSeconds >= 20 && flow.densities.length
-    ? flow.densities.reduce((sum, density) => sum + Math.min(100, (flow.at - density.firstSeen) / 300), 0) / flow.densities.length : null
-  publish({ symbol, book: { availableAt: Date.now(), receivedAt: view.receivedAt, rangePct, complete, spreadPct, stability, bidNotional: view.bids.filter(([p]) => p >= low).reduce((s, [p, q]) => s + p * q, 0), askNotional: view.asks.filter(([p]) => p <= high).reduce((s, [p, q]) => s + p * q, 0), source: 'Binance synchronized visible depth; symmetric band; no hidden/RPI orders' } })
+  publish({ symbol, book: { availableAt: Date.now(), receivedAt: view.receivedAt, rangePct, complete, spreadPct, bidNotional: view.bids.filter(([p]) => p >= low).reduce((s, [p, q]) => s + p * q, 0), askNotional: view.asks.filter(([p]) => p <= high).reduce((s, [p, q]) => s + p * q, 0), source: 'Binance synchronized visible depth; symmetric band; no hidden/RPI orders' } })
 }
 export function enrichSetup(setup: Setup, facts: LiveFacts | undefined, cfg: AnalysisConfig, cutoff: number): Setup {
   if ((!facts || facts.symbol !== setup.symbol) && !setup.marketFacts) return setup

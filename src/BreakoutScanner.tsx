@@ -9,6 +9,7 @@ import { topSetups } from './analysis/runtime'
 import { decodeScannerSettings } from './analysis/scannerSettings'
 import type { Direction, ScanMarket, ScanRow, Status } from './analysis/types'
 import { capturedFacts, type LiveFacts } from './market/facts'
+import { subscribeBookFacts } from './market/bookFeed'
 import { SetupDiagnostics } from './SetupDiagnostics'
 import { MarketList } from './MarketList'
 import { useSavedState } from './useSavedState'
@@ -61,8 +62,8 @@ const labels = {
   confirmations: 'Закриття для підтвердження', bufferATR: 'Буфер підтвердження, ATR',
 }
 
-export function BreakoutScanner({ markets, visible, connection, marketError, onSelect, selectedSymbol, onSelectMarket, children }: {
-  markets: (ScanMarket & { name?: string })[]; visible: boolean; connection: string; marketError: string
+export function BreakoutScanner({ markets, connection, marketError, onSelect, selectedSymbol, onSelectMarket, children }: {
+  markets: (ScanMarket & { name?: string })[]; connection: string; marketError: string
   onSelect: (row: ScanRow) => void; children: ReactNode
   selectedSymbol: string; onSelectMarket: (symbol: string) => void
 }) {
@@ -79,6 +80,10 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   const [direction, setDirection] = useSavedState<'ALL' | Direction>('breakout-hunter-direction-v5', 'ALL', (value) => value === 'LONG' || value === 'SHORT' ? value : 'ALL')
   const [query, setQuery] = useState('')
   const [running, setRunning] = useState(false)
+  const needsBook = running && radarPolicy.minLiquidity > 0
+  useEffect(() => {
+    if (needsBook) return subscribeBookFacts(selectedSymbol)
+  }, [needsBook, selectedSymbol])
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState('')
   const [cooldown, setCooldown] = useState(0)
@@ -195,7 +200,7 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   }, [focused, selected, onSelect, listMode])
   const rowHeight = 66, start = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(scroll / rowHeight) - 3))
   useLayoutEffect(() => {
-    if (!visible || listMode !== 'signals' || mode !== 'READY' || !list.current) return
+    if (listMode !== 'signals' || mode !== 'READY' || !list.current) return
     const current = new Map(rows.slice(start, start + 32).flatMap((row) => row.radar ? [[row.radar.episodeId, row] as const] : []))
     const observer = new IntersectionObserver((entries) => {
       if (document.visibilityState !== 'visible') return
@@ -213,19 +218,19 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
     }, { root: list.current })
     list.current.querySelectorAll('[data-episode]').forEach((node) => observer.observe(node))
     return () => observer.disconnect()
-  }, [visible, listMode, mode, rows, start])
+  }, [listMode, mode, rows, start])
   useEffect(() => {
-    if (!visible || !noticeVisible || !notice?.radar || document.visibilityState !== 'visible') return
+    if (!noticeVisible || !notice?.radar || document.visibilityState !== 'visible') return
     const id = `${notice.radar.episodeId}:${notice.radar.stage}:toast`
     void appendRecords('radar', [{ id, type: 'delivery', channel: 'toast', observedAt: Date.now(), row: notice } satisfies RadarRecord])
       .catch((issue) => setError(String(issue)))
-  }, [notice, visible, noticeVisible])
+  }, [notice, noticeVisible])
   const current = (key: 'frames' | 'higherFrames', frame: string) => draft[key].includes(frame)
   const updateFrame = (key: 'frames' | 'higherFrames', frame: string) => setDraft((previous) => ({
     ...previous, [key]: previous[key].includes(frame) ? previous[key].filter((item) => item !== frame) : [...previous[key], frame],
   }))
 
-  return <section className="hunter-workspace" hidden={!visible} aria-label="Сканер пробоїв">
+  return <section className="hunter-workspace" aria-label="Сканер пробоїв">
     <header className="hunter-bar">
       <div className="hunter-modes" role="group" aria-label="Стадія">
         {hunterModes.map((item) => <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{modeLabels[item]} <b>{groups[item].length}</b></button>)}
@@ -259,7 +264,7 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
       <div className="scanner-filter-grid">
         <label><input type="checkbox" checked={radarDraft.strict} onChange={(e) => setRadarDraft({ ...radarDraft, strict: e.target.checked })} />Суворий радар</label>
         {([
-          ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум видимої ліквідності з кожного боку, USDT'],
+          ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум ліквідності з кожного боку, USDT (стакан вибраної пари)'],
           ['ttlMs', 'Термін актуальності ціни, мс'], ['tickBuffer', 'Буфер підтвердження, тіки'], ['lateATR', 'Запізнілий вхід, ATR'],
         ] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min="0" step="any" value={radarDraft[key]}
           onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, [key]: e.target.valueAsNumber }) }} /></label>)}

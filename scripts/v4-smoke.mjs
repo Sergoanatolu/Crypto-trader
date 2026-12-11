@@ -33,12 +33,7 @@ try {
   mkdirSync('artifacts', { recursive: true })
   await expect(page.locator('.chart-loading')).toHaveCount(0, { timeout: 25000 })
   await page.screenshot({ path: `artifacts/${version}-scanner.png` })
-  await page.getByRole('button', { name: 'Ліквідність', exact: true }).click()
-  await page.locator('.terminal-nav select').selectOption('BTCUSDT')
-  await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано', { timeout: 30000 })
-  await expect(page.locator('.liquidity-panel')).toHaveAttribute('data-tape-ready', 'true', { timeout: 20000 })
-  evidence.depthAndTrades = true
-  await page.getByRole('button', { name: 'Сканер', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Ліквідність', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Пари', exact: true }).click()
   await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETHUSDT')
   await page.locator('.manual-market-list .market-row').filter({ hasText: 'ETHUSDT' }).click()
