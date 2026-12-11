@@ -1,15 +1,17 @@
 import type { Bar } from '../levels.ts'
 import type { Setup, Zone } from './types.ts'
+import { edgeAt } from './hunter.ts'
 export const contextConfig = { feeBps: 5, slippageBps: 3, stopBufferATR: 0.25, entryBufferATR: 0.25, atrTargets: [1, 2, 3], correlationWindow: 60 }
 export function scenario(setup: Setup, levels: Zone[], cfg = contextConfig, entryBufferATR = cfg.entryBufferATR) {
   const atr = setup.price * setup.volatilityPct / 100, sign = setup.direction === 'LONG' ? 1 : -1
-  const entry = (sign > 0 ? setup.level.high : setup.level.low) + sign * entryBufferATR * atr
-  const invalidation = (sign > 0 ? setup.level.low : setup.level.high) - sign * cfg.stopBufferATR * atr
-  const next = levels.filter((z) => z.id !== setup.level.id && z.status !== 'INVALIDATED' && z.status !== 'FALSE_BREAKOUT' && z.touches >= 2 && z.score >= 35 && (sign > 0 ? z.kind === 'high' && z.low > entry : z.kind === 'low' && z.high < entry)).sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry))[0]
+  const edge = edgeAt(setup.level, setup.direction, setup.updatedAt)
+  const entry = edge + sign * entryBufferATR * atr
+  const invalidation = edge - sign * (setup.level.high - setup.level.low + cfg.stopBufferATR * atr)
+  const next = levels.filter((z) => z.id !== setup.level.id && z.status !== 'INVALIDATED' && z.status !== 'FALSE_BREAKOUT' && z.touches >= 2 && z.score >= 35 && (sign > 0 ? z.kind === 'high' && z.low > edge : z.kind === 'low' && z.high < edge)).sort((a, b) => sign > 0 ? a.low - b.low : b.high - a.high)[0]
   const target = next ? sign > 0 ? next.low : next.high : null
   const cost = entry * 2 * (cfg.feeBps + cfg.slippageBps) / 10000
   const risk = sign * (entry - invalidation) + cost, reward = target === null ? null : sign * (target - entry) - cost
-  return { entry, invalidation, target, freeSpacePct: target === null ? null : Math.abs(target - entry) / entry * 100, freeSpaceATR: target === null || !atr ? null : Math.abs(target - entry) / atr, riskReward: reward === null || risk <= 0 || reward <= 0 ? null : reward / risk, atrTargets: cfg.atrTargets.map((multiple) => ({ multiple, price: entry + sign * atr * multiple })), potentialMove: next ? { low: Math.min(entry, target!), high: Math.max(entry, target!), conditional: true } : null, costsBpsRoundTrip: 2 * (cfg.feeBps + cfg.slippageBps) }
+  return { entry, invalidation, target, freeSpacePct: target === null ? null : Math.abs(target - edge) / edge * 100, freeSpaceATR: target === null || !atr ? null : Math.abs(target - edge) / atr, riskReward: reward === null || risk <= 0 || reward <= 0 ? null : reward / risk, atrTargets: cfg.atrTargets.map((multiple) => ({ multiple, price: entry + sign * atr * multiple })), potentialMove: next ? { low: Math.min(entry, target!), high: Math.max(entry, target!), conditional: true } : null, costsBpsRoundTrip: 2 * (cfg.feeBps + cfg.slippageBps) }
 }
 export function alignedContext(bars: Bar[], benchmark: Bar[], count = contextConfig.correlationWindow) {
   const other = new Map(benchmark.map((b) => [b.time, b.close]))

@@ -1,0 +1,131 @@
+import { frameSeconds, type AnalysisConfig } from './config.ts'
+import { clamp } from './math.ts'
+import type { Direction, Factor, ScanRow, Setup, Zone } from './types.ts'
+
+export const hunterModes = ['NEAR LEVEL', 'READY', 'BREAKOUT', 'RETEST'] as const
+export type HunterMode = typeof hunterModes[number]
+export type BoundaryType = 'horizontal' | 'trend' | 'range'
+export const boundaryNames: Record<BoundaryType, string> = {
+  horizontal: 'Горизонтальний рівень', trend: 'Похила межа', range: 'Межа консолідації',
+}
+export const hunterDefaults = {
+  minVolume: 10000000, minTouches: 3, distancePct: 0.3, levelScore: 75,
+  compression: 80, rangeScore: 70, readiness: 80, rvol: 1.5, freeSpace: 1,
+  falseBars: 12, activeBars: 25, minTrendGeometry: 45, minNearQuality: 35,
+  confirmations: 2, bufferATR: 0.1,
+  frames: ['5m'], higherFrames: ['15m', '1H', '4H'],
+}
+export type HunterPolicy = typeof hunterDefaults
+export const hunterPolicyKey = 'breakout-hunter-v4'
+export function decodeHunter(input: unknown): HunterPolicy {
+  const saved = input && typeof input === 'object' ? input as Partial<HunterPolicy> : {}
+  const result = { ...hunterDefaults }
+  for (const key of Object.keys(result) as (keyof HunterPolicy)[]) {
+    const value = saved[key]
+    if (key === 'frames' || key === 'higherFrames') {
+      if (Array.isArray(value)) {
+        const frames = [...new Set(value)].filter((frame) => ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D'].includes(frame))
+        if (frames.length) result[key] = frames
+      }
+    } else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      const maximum = key === 'minVolume' ? 1e11 : 100
+      result[key] = Math.min(maximum, value)
+      if (['minTouches', 'falseBars', 'activeBars', 'confirmations'].includes(key)) result[key] = Math.max(1, Math.floor(result[key]))
+    }
+  }
+  return result
+}
+export function readHunter() {
+  try { return decodeHunter(JSON.parse(localStorage.getItem(hunterPolicyKey) ?? 'null')) }
+  catch { return hunterDefaults }
+}
+export const applyHunter = (cfg: AnalysisConfig, policy: HunterPolicy): AnalysisConfig => ({
+  ...cfg, confirmRVOL: policy.rvol, confirmCloses: policy.confirmations, breakATR: policy.bufferATR,
+  model: { ...cfg.model, lifecycle: { falseBars: policy.falseBars, activeBars: policy.activeBars } },
+})
+
+export function edgeAt(zone: Zone, direction: Direction, time: number) {
+  const edge = direction === 'LONG' ? zone.high : zone.low
+  if (!zone.projection) return edge
+  const { at, perSecond, until } = zone.projection
+  return edge + (Math.min(time, until) - at) * perSecond
+}
+
+export function crossedBoundary(direction: Direction, previous: number, price: number, previousEdge: number, edge: number) {
+  return direction === 'LONG' ? previous <= previousEdge && price > edge : previous >= previousEdge && price < edge
+}
+
+export function distanceToBoundary(setup: Setup, price: number, time: number) {
+  const edge = edgeAt(setup.level, setup.direction, time)
+  const difference = Math.abs(price - edge)
+  const atr = setup.price * setup.volatilityPct / 100
+  return { distancePct: difference / price * 100, distanceATR: atr > 0 ? difference / atr : Infinity }
+}
+
+function points(inputs: [name: string, weight: number, value: number | null][]): Factor[] {
+  return inputs.map(([name, weight, value]) => ({ name, weight, value, contribution: value === null ? 0 : weight * clamp(value) / 100 }))
+}
+const total = (factors: Factor[]) => Math.round(factors.reduce((sum, factor) => sum + factor.contribution, 0))
+export function readiness(setup: Setup, policy: HunterPolicy) {
+  // Independent contacts already contribute to Level Quality. Remove that
+  // component from the weighted readiness contribution (the gate stays intact).
+  const shape = setup.structure?.factors?.filter((factor) => factor.name !== 'touches')
+  const possible = shape?.reduce((sum, factor) => sum + factor.weight, 0) ?? 0
+  const compression = possible && shape
+    ? Math.min(setup.compressionScore, 100 * shape.reduce((sum, factor) => sum + factor.contribution, 0) / possible)
+    : setup.compressionScore
+  const structure = setup.boundaryType === 'range' ? setup.consolidationScore : compression
+  const space = setup.scenario?.freeSpacePct
+  return points([
+    ['level', 38, setup.levelScore],
+    ['structure', 38, structure],
+    ['distance', 14, 100 * (1 - setup.level.distancePct / (2 * Math.max(0.001, policy.distancePct)))],
+    ['freeSpace', 10, space == null ? null : 100 * Math.min(1, space / Math.max(0.001, policy.freeSpace))],
+  ])
+}
+
+export function grade<T extends Setup>(setup: T, policy: HunterPolicy): T {
+  const readinessFactors = readiness(setup, policy)
+  const confirmation = setup.level.confirmation
+  const confirmationFactors = points([
+    ['level', 30, setup.levelScore],
+    ['closedCloses', 35, confirmation ? 100 * Math.min(1, confirmation.closes / policy.confirmations) : null],
+    ['volume', 35, confirmation?.rvol == null ? null : 100 * Math.min(1, confirmation.rvol / Math.max(0.01, policy.rvol))],
+  ])
+  return { ...setup, readinessFactors, confirmationFactors, setupScore: total(readinessFactors),
+    confirmationScore: setup.level.breakTime === null || !setup.confirmed ? undefined : total(confirmationFactors) }
+}
+
+export const isPreBreakout = (setup: Setup) => setup.confirmed && setup.level.breakTime === null
+  && !['BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT', 'INVALIDATED'].includes(setup.status)
+
+export function readyReasons(row: Setup, policy: HunterPolicy, available: { volume: number | null; current: boolean }) {
+  const reasons: string[] = []
+  if (!available.current) reasons.push('stale')
+  if (available.volume === null || available.volume < policy.minVolume) reasons.push('turnover')
+  if (row.level.touches < policy.minTouches) reasons.push('touches')
+  if (row.levelScore < policy.levelScore) reasons.push('level-quality')
+  if (row.level.distancePct > policy.distancePct) reasons.push('out-of-range')
+  if (row.boundaryType === 'range'
+    ? row.consolidationScore < policy.rangeScore : row.compressionScore < policy.compression) reasons.push('no-structure')
+  if (row.boundaryType === 'trend' && (row.level.projection?.geometry ?? 0) < policy.minTrendGeometry) reasons.push('geometry')
+  if (policy.freeSpace > 0 && (row.scenario?.freeSpacePct == null || row.scenario.freeSpacePct < policy.freeSpace)) reasons.push('limited-space')
+  if ((row.setupScore ?? 0) < policy.readiness) reasons.push('readiness')
+  if (row.riskReasons?.includes('wide-spread')) reasons.push('wide-spread')
+  return reasons
+}
+
+export function dataCurrent(row: ScanRow, now: number) {
+  return row.dataQuality !== 'repairing' && now <= (row.freshUntil ?? row.checkedAt + frameSeconds(row.frame) * 1000)
+}
+
+export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
+  if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < 2) return null
+  const price = row.livePrice ?? row.price
+  const edge = edgeAt(row.level, row.direction, now / 1000)
+  const outside = row.direction === 'LONG' ? price > edge : price < edge
+  if (row.status === 'BREAKOUT' || row.status === 'CONFIRMED') return 'BREAKOUT'
+  if (row.status === 'RETEST') return 'RETEST'
+  if (!isPreBreakout(row) || outside || row.level.distancePct > policy.distancePct) return null
+  return row.status === 'READY' ? 'READY' : 'NEAR LEVEL'
+}

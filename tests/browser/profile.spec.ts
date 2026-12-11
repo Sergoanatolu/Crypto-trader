@@ -17,6 +17,7 @@ test('profile fixed 600 pairs by two timeframes', async ({ page, context }) => {
   let requests = 0, firstAt = 0
   const errors: string[] = []
   await context.addInitScript((config) => localStorage.setItem('vanta-scanner-v2', JSON.stringify({ frames: ['5m', '15m'], config })), { ...analysisConfig, requestSpacingMs: 1, cyclePauseMs: 60000 })
+  await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({ frames: ['5m', '15m'] })))
   await context.routeWebSocket(/fstream/, () => {})
   await context.route('https://fapi.binance.com/**', async (route) => {
     const url = new URL(route.request().url()); requests++
@@ -28,9 +29,9 @@ test('profile fixed 600 pairs by two timeframes', async ({ page, context }) => {
   })
   page.on('pageerror', (e) => errors.push(e.message))
   const cdp = await context.newCDPSession(page); await cdp.send('Performance.enable')
-  const start = Date.now(); await page.goto('./'); await page.locator('.open-scanner').click()
+  const start = Date.now(); await page.goto('./'); await page.getByRole('button', { name: /^NEAR LEVEL/ }).click()
   await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
-  await expect(page.locator('button.scanner-table-row').first()).toBeVisible({ timeout: 30000 }); firstAt = Date.now() - start
+  await expect(page.locator('.hunter-feed')).not.toContainText('0/600', { timeout: 30000 }); firstAt = Date.now() - start
   const before = await cdp.send('Performance.getMetrics')
   await expect(page.locator('.scanner-progress')).toContainText('1200/1200', { timeout: 160000 })
   const after = await cdp.send('Performance.getMetrics')
@@ -39,7 +40,7 @@ test('profile fixed 600 pairs by two timeframes', async ({ page, context }) => {
   const gaps = await page.evaluate(() => (globalThis as unknown as { __profileGaps: number[] }).__profileGaps.sort((a, b) => a - b))
   const result = { workload: '600 synthetic symbols, 2 TF, real fixture replayed, 20ms HTTP latency, 1ms pacing; not live throughput', label: process.env.PROFILE, elapsedMs: Date.now() - start, firstResultMs: firstAt, pageTaskCpuSeconds: metrics.TaskDuration - initial.TaskDuration, pageJSHeapBytes: metrics.JSHeapUsedSize, requests, errors, uiFrameLatencyMs: responsiveness, frameGaps: { count: gaps.length, p50: gaps[Math.floor(gaps.length * .5)], p95: gaps[Math.floor(gaps.length * .95)], max: gaps.at(-1) }, progress: await page.locator('.scanner-progress').innerText() }
   mkdirSync('docs/performance', { recursive: true }); writeFileSync(`docs/performance/browser-${process.env.PROFILE}.json`, JSON.stringify(result, null, 2))
-  if (process.env.PROFILE?.startsWith('v3-final')) {
+  if (process.env.PROFILE?.startsWith('v4-final')) {
     const diagnostics = page.locator('.scanner-diagnostics')
     await expect(diagnostics).toHaveAttribute('data-context-ready', 'true', { timeout: 60000 })
     await expect(diagnostics).toHaveAttribute('data-queue', '0')

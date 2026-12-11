@@ -1,9 +1,11 @@
+import { fetchHistoricalContext } from '../src/marketBars.ts'
+import { hunterDefaults } from '../src/analysis/hunter.ts'
 import { runBacktest } from '../src/analysis/backtest.ts'
 import { parseKline } from '../src/analysis/runtime.ts'
 import { frameSeconds, analysisConfig } from '../src/analysis/config.ts'
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 const results = []
-const release = process.argv.includes('--v3') ? '-v3' : ''
+const release = process.argv.includes('--v4') ? '-v4' : process.argv.includes('--v3') ? '-v3' : ''
 const initial = process.argv.includes('--fixed') ? JSON.parse(readFileSync('docs/validation/historical-evaluation-initial.json')).results : []
 for (const symbol of ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']) for (const frame of ['5m', '15m']) {
   const now = Date.now(), existing = initial.find((r) => r.symbol === symbol && r.frame === frame)
@@ -15,7 +17,12 @@ for (const symbol of ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']) for (const frame of ['5m
     const fundingURL = `https://fapi.binance.com/fapi/v1/fundingRate?symbol=${symbol}&startTime=${bars[0].time * 1000}&endTime=${endTime}&limit=1000`
     let funding
     try { const response = await fetch(fundingURL); if (response.ok) { const raw = await response.json(); if (raw.length < 1000) funding = raw.map((f) => ({ time: Number(f.fundingTime) / 1000, rate: Number(f.fundingRate) })) } } catch { /* Missing funding stays explicitly unavailable. */ }
-    const at = performance.now(), report = runBacktest(symbol, frame, bars), funded = funding ? runBacktest(symbol, frame, bars, analysisConfig, report.execution, funding) : report
+    const { series, unavailable } = release === '-v4'
+      ? await fetchHistoricalContext(symbol, frame, bars, hunterDefaults.higherFrames, analysisConfig.history, AbortSignal.timeout(30000))
+      : { series: [], unavailable: [] }
+    const at = performance.now()
+    const report = runBacktest(symbol, frame, bars, analysisConfig, undefined, funding, hunterDefaults, series)
+    const funded = { ...report, contextUnavailable: unavailable }
     const scores = report.snapshots.map((s) => s.setup.levelScore)
     results.push({ symbol, frame, sources: [url, fundingURL], fetchedAt: new Date(now).toISOString(), ...funded, elapsedMs: performance.now() - at, scoreDistribution: { count: scores.length, atLeast95: scores.filter((s) => s >= 95).length, histogram: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`${i * 10}-${i === 9 ? 100 : i * 10 + 9}`, scores.filter((s) => s >= i * 10 && (i === 9 ? s <= 100 : s < (i + 1) * 10)).length])) } })
     console.log(`${symbol} ${frame}: n=${report.trades.length}; validation n=${report.validation.count}; ${Math.round(performance.now() - at)}ms`)

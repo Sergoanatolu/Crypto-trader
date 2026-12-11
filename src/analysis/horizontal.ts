@@ -9,6 +9,12 @@ import { mean } from './math.ts'
 export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0): Zone[] {
   type Internal = Zone & { lastIndex: number; departed: boolean; reactionCounted: boolean; beyond: number; breakIndex: number; confirmedIndex: number; touchVolumes: number[]; reactionStrengths: number[]; deviations: number[]; violations: number; observations: number }
   const zones: Internal[] = []
+  const volumeBaseline: number[] = []
+  let rollingVolume = 0
+  for (let i = 0; i < bars.length; i++) {
+    volumeBaseline.push(i >= 20 ? Math.max(0, rollingVolume / 20) : 0)
+    rollingVolume += bars[i].volume - (i >= 20 ? bars[i - 20].volume : 0)
+  }
   let cursor = 0
   for (let i = 0; i < bars.length; i++) {
     const bar = bars[i], a = atr[i]
@@ -16,7 +22,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
     while (cursor < pivots.length && pivots[cursor].confirmedAt === i) {
       const pivot = pivots[cursor++]
       const tolerance = Math.max(tickSize, pivot.atr * cfg.zoneATR)
-      const baseline = pivot.index >= 20 ? mean(bars.slice(pivot.index - 20, pivot.index).map((b) => b.volume)) : 0
+      const baseline = volumeBaseline[pivot.index]
       // A bounded zone prevents chaining a long staircase into one price level.
       const existing = zones.find((z) => z.originalKind === pivot.kind && z.status !== 'INVALIDATED' && pivot.price >= z.low && pivot.price <= z.high)
       if (existing) existing.deviations.push(Math.abs(pivot.price - existing.price) / tolerance)
@@ -32,6 +38,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
     for (const zone of zones) {
       if (zone.status === 'INVALIDATED') continue
       const sign = zone.originalKind === 'high' ? 1 : -1
+      const outside = sign * (bar.close - zone.price) > (zone.high - zone.low) / 2
       const beyond = sign * (bar.close - zone.price) > (zone.high - zone.low) / 2 + a * cfg.breakATR
       const inside = sign * (bar.close - zone.price) < -(zone.high - zone.low) / 2
       const touched = bar.high >= zone.low && bar.low <= zone.high
@@ -41,32 +48,38 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
       const departed = !touched && edgeDistance >= cfg.touchDepartureATR
       if (departed) zone.departed = true
       if (departed && departure >= cfg.reactionATR && !zone.reactionCounted) { zone.reactions++; zone.reactionStrengths.push(departure); zone.reactionCounted = true }
-      if (touched && zone.departed && i - zone.lastIndex >= cfg.independentBars) {
-        zone.touches++; zone.touchTimes!.push(bar.time); zone.lastTouch = bar.time; zone.lastIndex = i; zone.departed = false; zone.reactionCounted = false
-        const baseline = mean(bars.slice(Math.max(0, i - 20), i).map((b) => b.volume))
-        if (baseline > 0) zone.touchVolumes.push(bar.volume / baseline)
+      if (touched && zone.departed) {
+        zone.departed = false
+        if (i - zone.lastIndex >= cfg.independentBars) {
+          zone.touches++; zone.touchTimes!.push(bar.time); zone.lastTouch = bar.time; zone.lastIndex = i; zone.reactionCounted = false
+          if (volumeBaseline[i] > 0) zone.touchVolumes.push(bar.volume / volumeBaseline[i])
+        }
       }
-      if (zone.breakTime === null && beyond) {
-        zone.breakTime = bar.time + frameSeconds(frame); zone.breakIndex = i; zone.beyond = 1; zone.status = 'BREAKOUT'
-        const baseline = mean(bars.slice(Math.max(0, i - 20), i).map((b) => b.volume))
-        if (i >= 20 && baseline > 0 && bar.volume / baseline >= cfg.confirmRVOL
-          && (cfg.confirmCloses === 1 || sign * (bar.close - bar.open) >= a * cfg.model.radar.impulseBodyATR
-            && bar.volume / baseline >= cfg.model.radar.impulseRVOL)) {
+      const previousInside = i > 0 && sign * (bars[i - 1].close - zone.price) <= (zone.high - zone.low) / 2
+      if (zone.breakTime === null && outside && previousInside && bar.time >= zone.createdAt) {
+        zone.breakTime = bar.time + frameSeconds(frame); zone.breakIndex = i; zone.beyond = beyond ? 1 : 0; zone.status = 'BREAKOUT'
+        const baseline = volumeBaseline[i]
+        zone.confirmation = { closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null }
+        if (beyond && cfg.confirmCloses === 1 && (zone.confirmation.rvol ?? -1) >= cfg.confirmRVOL) {
           zone.confirmedAt = zone.breakTime; zone.confirmedIndex = i; zone.status = 'CONFIRMED'
         }
       } else if (zone.breakTime !== null) {
+        if (zone.status === 'FALSE_BREAKOUT') {
+          if (i - zone.breakIndex > cfg.model.lifecycle.falseBars) zone.status = 'INVALIDATED'
+          continue
+        }
         if (inside) {
           zone.status = 'FALSE_BREAKOUT'; zone.roleReversed = false; zone.kind = zone.originalKind
-          if (i - zone.breakIndex > 12) zone.status = 'INVALIDATED'
+          if (i - zone.breakIndex > cfg.model.lifecycle.falseBars) zone.status = 'INVALIDATED'
         } else if (beyond) {
-          if (zone.status === 'FALSE_BREAKOUT') { zone.breakIndex = i; zone.breakTime = bar.time + frameSeconds(frame); zone.beyond = 0; zone.confirmedAt = null; zone.confirmedIndex = -1 }
           zone.beyond++
-          const baseline = mean(bars.slice(Math.max(0, i - 20), i).map((b) => b.volume))
+          const baseline = volumeBaseline[i]
+          if (zone.confirmedAt === null) zone.confirmation = { closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null }
           if (zone.beyond >= cfg.confirmCloses && i >= 20 && baseline > 0 && bar.volume / baseline >= cfg.confirmRVOL && zone.confirmedAt === null) {
             zone.confirmedAt = bar.time + frameSeconds(frame); zone.confirmedIndex = i
           }
           zone.status = zone.confirmedAt !== null ? 'CONFIRMED' : 'BREAKOUT'
-        } else { zone.beyond = 0 }
+        } else { zone.beyond = 0; if (zone.confirmedAt === null) zone.confirmation = { closes: 0, rvol: null } }
         if (zone.confirmedAt !== null && i > zone.confirmedIndex && touched && !inside) {
           zone.status = 'RETEST'
           if (beyond) { zone.roleReversed = true; zone.kind = zone.originalKind === 'high' ? 'low' : 'high' }

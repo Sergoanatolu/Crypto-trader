@@ -25,8 +25,8 @@ async function provider(context: BrowserContext, options: { count?: number; sock
 test('closed kline updates during cold bootstrap without waiting for the whole market', async ({ context, page }) => {
   await provider(context, { count: 600 })
   await context.addInitScript((config) => localStorage.setItem('vanta-scanner-v2', JSON.stringify({ config })), { ...analysisConfig, requestSpacingMs: 1 })
-  await page.goto('./'); await page.locator('.open-scanner').click(); await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
-  await expect(page.locator('button.scanner-table-row').first()).toBeVisible()
+  await page.goto('./'); await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
+  await expect(page.locator('.scanner-diagnostics')).toBeVisible()
   const activeWorker = await (async () => { for (const worker of page.workers()) if (await worker.evaluate(() => Boolean((globalThis as unknown as { __testSockets?: unknown[] }).__testSockets?.length))) return worker; throw new Error('Scanner worker socket missing') })()
   const time = (Math.floor(Date.now() / 300000) - 1) * 300000
   await activeWorker.evaluate((message) => { const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: {data: string}) => void }[] }).__testSockets; sockets.find((s) => s.url.includes('btcusdt@kline_5m'))!.onmessage({ data: JSON.stringify(message) }) }, { data: { s: 'BTCUSDT', k: { i: '5m', t: time, o: '47300', h: '47500', l: '47200', c: '47450', v: '8000', V: '5000', x: true } } })
@@ -34,34 +34,24 @@ test('closed kline updates during cold bootstrap without waiting for the whole m
   expect(Number(await page.locator('.scanner-diagnostics').getAttribute('data-processing-lag'))).toBeLessThan(2000)
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
 })
-test('signals persist, journal notes survive reload, and backtest exports real replay results', async ({ context, page }) => {
+test('signal archive survives reload and Statistics exports the causal backtest', async ({ context, page }) => {
   await provider(context)
-  await page.goto('./'); await page.locator('.open-scanner').click(); await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
-  await expect(page.locator('button.scanner-table-row').first()).toBeVisible()
-  await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
-  await page.getByRole('button', { name: 'Журнал', exact: true }).click()
+  await page.goto('./')
+  await page.locator('.hunter-bar > button').first().click()
+  await expect(page.locator('.scanner-progress')).toContainText('2/2')
+  await page.reload()
+  await page.locator('.terminal-nav button').nth(2).click()
+  await page.locator('.hunter-statistics > details > summary').click()
   await expect(page.locator('.journal-events details').first()).toBeVisible()
-  await page.getByPlaceholder('Нотатка про сетап…').fill('Перевірка V2')
-  await page.getByRole('button', { name: 'Зберегти нотатку', exact: false }).click()
-  await expect(page.locator('.terminal-panel')).toContainText('Перевірка V2')
-  await page.getByText('Паперова торгівля · симуляція', { exact: true }).click()
-  await page.getByRole('button', { name: 'Паперовий LONG', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Закрити паперову позицію', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Закрити паперову позицію', exact: true }).click()
-  await expect(page.locator('.paper-trading')).toContainText('net без funding')
-  const archiveDownload = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Повний архів журналу JSON', exact: true }).click()
-  const archive = JSON.parse(readFileSync((await (await archiveDownload).path())!, 'utf8'))
-  expect(archive.signals.length).toBeGreaterThan(0)
-  expect(archive.notes.filter((n: { paper?: unknown }) => n.paper).length).toBe(2)
-  await page.reload(); await page.getByRole('button', { name: 'Журнал', exact: true }).click()
-  await expect(page.locator('.terminal-panel')).toContainText('Перевірка V2')
-  await page.getByRole('button', { name: 'Бектест', exact: true }).click()
-  await page.getByRole('button', { name: 'Запустити бектест', exact: true }).click()
+  await page.locator('.hunter-statistics > details > summary').click()
+  await page.locator('.backtest-controls button').first().click()
   await expect(page.locator('.metric-cards')).toBeVisible({ timeout: 30000 })
-  const download = page.waitForEvent('download'); await page.getByRole('button', { name: 'Повний звіт JSON', exact: true }).click()
-  const path = await (await download).path(); const report = JSON.parse(readFileSync(path!, 'utf8'))
-  expect(report.events.length).toBeGreaterThan(0); expect(report.train.count).toBeGreaterThanOrEqual(0); expect(report.validation.count).toBeGreaterThanOrEqual(0)
+  const download = page.waitForEvent('download')
+  await page.locator('.metric-cards ~ button').nth(1).click()
+  const path = await (await download).path()
+  const report = JSON.parse(readFileSync(path!, 'utf8'))
+  expect(report.version).toBe('4.0.0')
+  expect(report.events.length).toBeGreaterThan(0)
   expect(report.caveats.join(' ')).toContain('survivorship')
 })
 test('missing OI remains N/A, flow panes are synchronized, and drawings still persist', async ({ context, page }) => {
@@ -72,43 +62,54 @@ test('missing OI remains N/A, flow panes are synchronized, and drawings still pe
   await page.getByRole('button', { name: 'Volume / OI / CVD', exact: false }).click()
   await expect(page.locator('.market-analytics-panel')).not.toContainText('NaN')
   await page.getByRole('button', { name: 'Закрити ринкову аналітику', exact: true }).click()
+  await page.getByRole('button', { name: 'Малювання', exact: true }).click()
   await page.getByRole('button', { name: 'Промінь вправо', exact: true }).click()
   await page.locator('.manual-drawing-canvas').click({ position: { x: 100, y: 100 } })
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('vanta-drawings-v2-BTCUSDT') ?? '[]'))
   expect(saved.some((s: { tool: string }) => s.tool === 'ray')).toBe(true)
 })
-test('order book bridges buffered deltas and resynchronizes on a gap; multi-chart switches frames', async ({ context, page }) => {
+test('order book bridges buffered deltas and resynchronizes on a gap', async ({ context, page }) => {
   let depth: WebSocketRoute | undefined
   await provider(context, { socket: (socket) => { if (socket.url().includes('@depth')) { depth = socket; socket.send(JSON.stringify({ U: 99, u: 101, pu: 98, E: Date.now(), b: [['47000', '20']], a: [] })) } } })
   await page.goto('./'); await page.getByRole('button', { name: 'Ліквідність', exact: true }).click()
   await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано')
   depth!.send(JSON.stringify({ U: 104, u: 105, pu: 999, E: Date.now(), b: [], a: [] }))
   await expect(page.locator('.liquidity-panel')).toContainText('Розрив')
-  await page.getByRole('button', { name: 'Мультиграфік', exact: true }).click()
-  await expect(page.locator('.multi-grid .local-chart')).toHaveCount(2)
-  await page.locator('.multi-chart > header select').last().selectOption('15m')
-  await expect(page.locator('.multi-grid .chart-timeframes .tool-active')).toHaveText(['15m', '15m'])
+  await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано', { timeout: 10000 })
 })
 
-test('Early Radar and Sniper persist, show filter counts and can reset the strict preset', async ({ context, page }) => {
-  await provider(context)
+test('a live price crossing reaches BREAKOUT before the global cycle finishes', async ({ context, page }) => {
+  await provider(context, { count: 600 })
+  await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({ distancePct: 2, minNearQuality: 20 })))
   await page.goto('./')
-  await page.locator('.open-scanner').click()
-  await page.getByRole('button', { name: 'Ранній радар', exact: true }).click()
-  await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
-  await expect(page.locator('.scanner-progress')).toContainText('2/2')
-  expect((await page.locator('button.scanner-table-row').allTextContents()).every((text) => !/CONFIRMED|BREAKOUT|RETEST/.test(text))).toBe(true)
-  await page.getByRole('button', { name: 'Снайпер', exact: true }).click()
-  await page.getByText('Пороги й причини відхилення').click()
-  await expect(page.locator('.radar-controls')).toContainText(/Актуальність \d+/)
-  await page.getByRole('button', { name: 'Суворий пресет', exact: true }).click()
-  await expect(page.getByLabel('Мін. якість рівня', { exact: true })).toHaveValue('75')
-  await expect(page.getByLabel('Обсяг за 24 год, USDT', { exact: true })).toHaveValue('10000000')
-  await page.reload()
-  await page.locator('.open-scanner').click()
-  await expect(page.getByRole('button', { name: 'Снайпер', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await page.getByText('Пороги й причини відхилення').click()
-  await page.getByRole('button', { name: 'Скинути пороги снайпера', exact: true }).click()
-  await expect(page.getByLabel('Мін. якість рівня', { exact: true })).toHaveValue('55')
-  await expect(page.getByLabel('RVOL підтвердження', { exact: true })).toHaveValue('1.5')
+  await page.getByRole('button', { name: /^NEAR LEVEL/ }).click()
+  await page.locator('.hunter-bar > button').first().click()
+  const row = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').first()
+  await expect(row).toBeVisible({ timeout: 20000 })
+  const edge = Number(await row.getAttribute('data-edge'))
+  const direction = await row.getAttribute('data-direction')
+  const sign = direction === 'LONG' ? 1 : -1
+  await expect.poll(async () => {
+    for (const worker of page.workers()) {
+      if (await worker.evaluate(() => (globalThis as unknown as { __testSockets: { url: string }[] }).__testSockets.some((s) => s.url.includes('btcusdt@aggTrade')))) return true
+    }
+    return false
+  }).toBe(true)
+  const scanner = page.workers()[0]
+  await scanner.evaluate(({ edge, sign }) => {
+    const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: { data: string }) => void }[] }).__testSockets
+    const socket = sockets.find((item) => item.url.includes('btcusdt@aggTrade'))!
+    const now = Date.now()
+    for (const [offset, multiplier] of [[0, -1], [1, 1]]) socket.onmessage({ data: JSON.stringify({ data: {
+      e: 'aggTrade', s: 'BTCUSDT', T: now + offset, p: String(edge + sign * multiplier * edge * 0.002),
+    } }) })
+  }, { edge, sign })
+  await page.getByRole('button', { name: /^BREAKOUT/ }).click()
+  await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Попередній' }).first()).toBeVisible()
+  await expect(page.locator('.scanner-progress')).not.toContainText('600/600')
+  await scanner.evaluate(() => {
+    const sockets = (globalThis as unknown as { __testSockets: { url: string; close: () => void }[] }).__testSockets
+    sockets.find((item) => item.url.includes('btcusdt@kline_5m'))!.close()
+  })
+  await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Попередній' })).toHaveCount(0)
 })

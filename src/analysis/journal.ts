@@ -11,14 +11,17 @@ export class SignalLedger {
   restore(events: SignalEvent[]) {
     for (const event of [...events].reverse()) this.states.set(event.snapshotId, event.to)
   }
-  ingest(rows: (Setup | ScanRow)[], config: AnalysisConfig, observedAt = Date.now()) {
+  ingest(rows: (Setup | ScanRow)[], config: AnalysisConfig, observedAt = Date.now(), includeLive = false) {
     const snapshots: SignalSnapshot[] = [], events: SignalEvent[] = [], configId = configHash(config)
     for (const row of rows) {
-      if (!row.confirmed) continue
-      const id = `${runtimeConfig.version}:${configId}:${signalKey(row)}`, from = this.states.get(id) ?? null
+      if (!row.confirmed && !includeLive) continue
+      const id = `${runtimeConfig.version}:${configId}:${signalKey(row)}${row.confirmed ? '' : ':live'}`, from = this.states.get(id) ?? null
       if (from === row.status) continue
       if (from === null) snapshots.push(structuredClone({ id, version: runtimeConfig.version, configId, config, detectedAt: row.firstDetectedAt ?? row.updatedAt, observedAt, setup: row, market: { quoteVolume: 'quoteVolume' in row ? row.quoteVolume : null, change: 'change' in row ? row.change : null, observedAt: 'marketObservedAt' in row ? row.marketObservedAt ?? null : null }, availableFactors: row.factors.filter((f) => f.value !== null).reduce((s, f) => s + f.weight, 0) }))
-      events.push({ id: `${id}:${row.updatedAt}:${row.status}`, snapshotId: id, time: row.updatedAt, observedAt, from, to: row.status, reason: [reasons[row.status], ...(row.riskReasons ?? [])].join(' · '), decision: structuredClone(row) })
+      const reason = row.status === 'BREAKOUT'
+        ? row.confirmed ? 'Закриття за зовнішньою межею' : 'Ринкова ціна перетнула зовнішню межу'
+        : reasons[row.status]
+      events.push({ id: `${id}:${row.updatedAt}:${row.status}`, snapshotId: id, time: row.eventAt ?? row.updatedAt, observedAt, from, to: row.status, reason: [reason, ...(row.riskReasons ?? [])].join(' · '), decision: structuredClone(row) })
       this.states.delete(id)
       this.states.set(id, row.status)
       if (this.states.size > 40000) this.states.delete(this.states.keys().next().value!)

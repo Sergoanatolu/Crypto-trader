@@ -3,7 +3,13 @@ import type { SignalSnapshot } from './journal.ts'
 import { frameSeconds } from './config.ts'
 export type SignalOutcome = { id: string; snapshotId: string; through: number; horizonsPct: Record<string, number | null>; mfePct: number | null; maePct: number | null; targetMinutes: number | null; invalidationMinutes: number | null; complete: boolean; milestone: number }
 export function measureOutcome(snapshot: SignalSnapshot, bars: Bar[], now = Date.now()): SignalOutcome {
-  const setup = snapshot.setup, seconds = frameSeconds(setup.frame), start = snapshot.detectedAt, sign = setup.direction === 'LONG' ? 1 : -1
+  const setup = snapshot.setup, seconds = frameSeconds(setup.frame), sign = setup.direction === 'LONG' ? 1 : -1
+  // A live signal can be detected halfway through the next candle. Use the next
+  // full interval instead of treating unseen intrabar highs and lows as outcomes.
+  const observed = snapshot.observedAt / 1000
+  const start = snapshot.version.startsWith('4.')
+    ? setup.updatedAt + Math.max(0, Math.ceil((observed - setup.updatedAt) / seconds)) * seconds
+    : snapshot.detectedAt
   const closed = bars.filter((b) => (b.time + seconds) * 1000 <= now), through = closed.at(-1) ? closed.at(-1)!.time + seconds : start
   const horizonsPct: Record<string, number | null> = {}; let milestone = 0
   for (const minutes of [5, 15, 30, 60, 240]) {

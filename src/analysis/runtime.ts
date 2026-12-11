@@ -1,7 +1,8 @@
 import type { Bar } from '../levels.ts'
 import type { ScanRow } from './types.ts'
 import { frameSeconds } from './config.ts'
-export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '3.0.0', journalVersion: 3 }
+import { isPreBreakout } from './hunter.ts'
+export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '4.0.0', journalVersion: 3 }
 export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit = 499) {
   const step = frameSeconds(frame)
   const bars = [...new Map([...previous, ...incoming].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-limit)
@@ -10,12 +11,14 @@ export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit
 }
 export function signalKey(row: Pick<ScanRow, 'symbol' | 'frame' | 'direction' | 'level'>) { return `${row.symbol}:${row.frame}:${row.direction}:${row.level.id}` }
 export function topSetups(rows: ScanRow[], grouped = true, related = false) {
-  const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()].sort((a, b) => related ? (b.setupScore ?? 0) - (a.setupScore ?? 0) || (b.coveragePct ?? 0) - (a.coveragePct ?? 0) : b.breakoutScore - a.breakoutScore)
+  const score = (row: ScanRow) => isPreBreakout(row) ? row.setupScore ?? 0 : row.confirmationScore ?? 0
+  const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()]
+    .sort((a, b) => related ? score(b) - score(a) || b.levelScore - a.levelScore || a.id.localeCompare(b.id) : b.breakoutScore - a.breakoutScore)
   if (!grouped) return ranked
   const groups: ScanRow[] = []
   const byMarket = new Map<string, ScanRow[]>()
   for (const row of ranked) {
-    const key = `${row.symbol}:${row.direction}:${row.confirmed}`
+    const key = related ? `${row.symbol}:${row.direction}` : `${row.symbol}:${row.direction}:${row.confirmed}`
     const bucket = byMarket.get(key) ?? []
     const match = bucket.find((other) => {
       const overlap = Math.max(other.level.low, row.level.low) <= Math.min(other.level.high, row.level.high)
@@ -26,7 +29,7 @@ export function topSetups(rows: ScanRow[], grouped = true, related = false) {
       return related && larger / smaller <= 6 && Math.abs(other.updatedAt - row.updatedAt) <= larger
     })
     if (match) {
-      if (match.frame !== row.frame) match.relatedFrames = [...new Set([...(match.relatedFrames ?? [match.frame]), row.frame])]
+      if (match.frame !== row.frame) match.relatedFrames = [...new Set([match.frame, ...(match.relatedFrames ?? []), row.frame, ...(row.relatedFrames ?? [])])]
       continue
     }
     const representative = { ...row }
@@ -38,6 +41,7 @@ export function parseKline(row: unknown): Bar {
   if (!Array.isArray(row) || row.length < 6) throw new Error('Invalid OHLCV response')
   const bar: Bar = { time: Number(row[0]) / 1000, open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]) }
   if (row[9] !== undefined) bar.takerBuyVolume = Number(row[9])
+  if (row[7] != null && Number.isFinite(Number(row[7])) && Number(row[7]) >= 0) bar.quoteVolume = Number(row[7])
   if (![bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite)) throw new Error('Invalid OHLCV values')
   return bar
 }
@@ -49,9 +53,9 @@ export class KlineStreams {
   private connected = new Set<number>()
   receivedAt = new Map<string, number>()
   private keys: string[]
-  private onBar: (key: string, bar: Bar, closed: boolean) => void
+  private onBar: (key: string, bar: Bar, closed: boolean, eventAt?: number) => void
   private onState: (state: { connected: number; total: number; streams: number; at: number; repairKeys?: string[] }) => void
-  constructor(keys: string[], onBar: (key: string, bar: Bar, closed: boolean) => void, onState: (state: { connected: number; total: number; streams: number; at: number; repairKeys?: string[] }) => void) { this.keys = keys; this.onBar = onBar; this.onState = onState }
+  constructor(keys: string[], onBar: (key: string, bar: Bar, closed: boolean, eventAt?: number) => void, onState: (state: { connected: number; total: number; streams: number; at: number; repairKeys?: string[] }) => void) { this.keys = keys; this.onBar = onBar; this.onState = onState }
   start() {
     const streams = this.keys.slice(0, runtimeConfig.maxStreams)
     for (let i = 0; i < streams.length; i += runtimeConfig.streamBatch) this.open(streams.slice(i, i + runtimeConfig.streamBatch), i, 0)
@@ -74,7 +78,7 @@ export class KlineStreams {
         if (!subscriptions.has(key)) return
         const bar = parseKline([k.t, k.o, k.h, k.l, k.c, k.v, null, null, null, k.V])
         this.receivedAt.set(key, Date.now())
-        this.onBar(key, bar, k.x === true)
+        this.onBar(key, bar, k.x === true, Number.isFinite(Number(item.E)) ? Number(item.E) : undefined)
       } catch { /* Invalid frames do not update a valid candle snapshot. */ }
     }
     socket.onerror = () => socket.close()

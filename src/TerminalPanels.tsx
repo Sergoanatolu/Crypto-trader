@@ -1,3 +1,4 @@
+import { readHunter } from './analysis/hunter'
 import type { SignalOutcome } from './analysis/outcomes'
 import { BacktestResearch } from './BacktestResearch'
 import { decodeScannerSettings } from './analysis/scannerSettings'
@@ -5,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { defaultExecution, toCSV } from './analysis/backtest'
 import type { runBacktest } from './analysis/backtest'
 import { analysisConfig, frameSeconds, scanFrames } from './analysis/config'
-import { fetchBars } from './marketBars'
+import { fetchBars, fetchHistoricalContext } from './marketBars'
 import { publicJSON, finite } from './market/analytics'
 import { readRecords, appendRecords } from './analysis/journal'
 import type { SignalSnapshot, SignalEvent, JournalNote } from './analysis/journal'
@@ -33,13 +34,16 @@ export function BacktestPanel({ symbol }: { symbol: string }) {
         const raw = await publicJSON(`/fapi/v1/fundingRate?symbol=${symbol}&startTime=${bars[0]?.time * 1000}&endTime=${(bars.at(-1)?.time ?? 0) * 1000}&limit=1000`, signal)
         if (Array.isArray(raw)) { funding = raw.flatMap((f) => finite(f.fundingRate) !== null && finite(f.fundingTime) !== null ? [{ time: Number(f.fundingTime) / 1000, rate: Number(f.fundingRate) }] : []); if (raw.length >= 1000) { funding = undefined; fundingNote = 'Funding: перевищено доступне вікно, виключено з net.' } }
       } catch { fundingNote = 'Funding N/A: net буде без funding.' }
+      const hunterPolicy = readHunter()
+      let config = analysisConfig
+      try { config = decodeScannerSettings(JSON.parse(localStorage.getItem('breakout-hunter-geometry-v4') ?? 'null') ? { config: JSON.parse(localStorage.getItem('breakout-hunter-geometry-v4')!) } : JSON.parse(localStorage.getItem('vanta-scanner-v2') ?? '{}')).config } catch { /* Defaults remain available. */ }
+      const { series: higherSeries, unavailable } = await fetchHistoricalContext(symbol, frame, bars, hunterPolicy.higherFrames, config.history, signal)
+      if (unavailable.length) fundingNote += ` HTF N/A: ${unavailable.join(', ')}.`
       if (signal.aborted) return
       const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' }); worker.current = instance
       instance.onmessage = ({ data }) => { setBusy(false); if (data.type === 'analysisError') setStatus(data.message); else { setResult(data.result); const record = { id: crypto.randomUUID(), time: Date.now(), report: data.result }; void appendRecords('backtests', [record]).then(() => setArchive((all) => [record, ...all].slice(0, 30))).catch((e) => setStatus(`Archive: ${String(e)}`)); setStatus(`Готово: ${bars.length} свічок. ${fundingNote}`) } instance.terminate(); worker.current = null }
       instance.onerror = (e) => { setStatus(e.message); setBusy(false); instance.terminate() }
-      let config = analysisConfig
-      try { config = decodeScannerSettings(JSON.parse(localStorage.getItem('vanta-scanner-v2') ?? '{}')).config } catch { /* Default config is reported in the result. */ }
-      instance.postMessage({ type: 'backtest', id: 1, input: { symbol, frame, bars }, config, execution, funding })
+      instance.postMessage({ type: 'backtest', id: 1, input: { symbol, frame, bars, hunterPolicy, higherSeries }, config, execution, funding })
       setStatus(`Послідовне відтворення ${bars.length} свічок у Worker. ${fundingNote}`)
     } catch (error) { if (!signal.aborted) setStatus(String(error)); setBusy(false) }
   }
@@ -55,7 +59,7 @@ function JournalEventRow({ event, snapshot, outcome }: { event: SignalEvent; sna
   const [open, setOpen] = useState(false)
   return <details onToggle={(e) => setOpen(e.currentTarget.open)}><summary>{new Date(event.time * 1000).toLocaleString('uk-UA')} · {event.decision?.symbol ?? snapshot?.setup.symbol ?? 'N/A'} {event.decision?.frame ?? snapshot?.setup.frame} · {event.from ?? 'Перше спостереження'} → {event.to}</summary>{open && <><p>{event.reason}</p>{outcome && <p>5/15/30/60/240: {Object.values(outcome.horizonsPct).map(value).join(' / ')}% · MFE {value(outcome.mfePct)}% · MAE {value(outcome.maePct)}%</p>}<pre>{JSON.stringify({ snapshot, decision: event.decision }, null, 2)}</pre></>}</details>
 }
-export function JournalPanel({ symbol, price, priceAt, alertsOnly = false }: { symbol: string; price: number | null; priceAt?: number; alertsOnly?: boolean }) {
+export function JournalPanel({ symbol, price, priceAt, alertsOnly = false, historyOnly = false }: { symbol: string; price: number | null; priceAt?: number; alertsOnly?: boolean; historyOnly?: boolean }) {
   const [outcomes, setOutcomes] = useState<SignalOutcome[]>([])
   const [noteStatus, setNoteStatus] = useState('')
   const [exporting, setExporting] = useState(false)
@@ -73,7 +77,7 @@ export function JournalPanel({ symbol, price, priceAt, alertsOnly = false }: { s
   useEffect(() => { reload(); window.addEventListener('breakout-journal-updated', reload); return () => window.removeEventListener('breakout-journal-updated', reload) }, [reload])
   const snapshotMap = useMemo(() => new Map(snapshots.map((s) => [s.id, s])), [snapshots])
   const outcomeMap = useMemo(() => { const map = new Map<string, SignalOutcome>(); for (const outcome of outcomes) if (!map.has(outcome.snapshotId)) map.set(outcome.snapshotId, outcome); return map }, [outcomes])
-  const displayed = alertsOnly ? events.filter((e) => ['READY', 'BREAKOUT', 'CONFIRMED', 'RETEST'].includes(e.to)) : events
+  const displayed = alertsOnly ? events.filter((e) => ['APPROACHING', 'READY', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT'].includes(e.to)) : events
   const quoteAvailable = price !== null && price > 0 && priceAt !== undefined && now - priceAt < 30000
   const openPaper = notes.filter((n) => n.paper && n.paper.exit === null && !notes.some((other) => other.paper?.positionId === n.paper!.positionId && other.paper.exit !== null))
   const paper = (direction: 'LONG' | 'SHORT', position?: JournalNote) => {
@@ -85,9 +89,9 @@ export function JournalPanel({ symbol, price, priceAt, alertsOnly = false }: { s
     void appendRecords('notes', [record]).catch((e) => setError(String(e)))
   }
   return <section className="terminal-panel"><h2>{alertsOnly ? 'Сповіщення' : 'Незмінний журнал сигналів'}</h2><p>Snapshots: {snapshots.length} · події: {events.length}. Дані локальні в IndexedDB; квота й збереження залежать від браузера.</p>{error && <p role="alert">{error}</p>}<button onClick={() => download('signal-events.csv', toCSV(displayed as unknown as Record<string, unknown>[]))}>Події CSV</button><button onClick={() => download('signal-snapshots.json', JSON.stringify(snapshots, null, 2), 'application/json')}>Snapshots JSON</button>
-    {!alertsOnly && <><div className="journal-note"><textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Нотатка про сетап…" /><button disabled={!text.trim()} onClick={() => { setNoteStatus('saving'); void appendRecords('notes', [{ id: crypto.randomUUID(), time: Date.now(), symbol, text }]).then(() => { setText(''); setNoteStatus('Saved') }).catch((e) => setError(String(e))) }}>Зберегти нотатку · {symbol}</button><p>Поточна ціна для контексту: {price ?? 'N/A'}. Реальні ордери не надсилаються.</p></div>{notes.slice(0, 100).map((note) => <p key={note.id}>{new Date(note.time).toLocaleString('uk-UA')} · {note.symbol}: {note.text}</p>)}</>}
+    {!alertsOnly && !historyOnly && <><div className="journal-note"><textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Нотатка про сетап…" /><button disabled={!text.trim()} onClick={() => { setNoteStatus('saving'); void appendRecords('notes', [{ id: crypto.randomUUID(), time: Date.now(), symbol, text }]).then(() => { setText(''); setNoteStatus('Saved') }).catch((e) => setError(String(e))) }}>Зберегти нотатку · {symbol}</button><p>Поточна ціна для контексту: {price ?? 'N/A'}. Реальні ордери не надсилаються.</p></div>{notes.slice(0, 100).map((note) => <p key={note.id}>{new Date(note.time).toLocaleString('uk-UA')} · {note.symbol}: {note.text}</p>)}</>}
     <p role="status">{noteStatus === 'Saved' ? 'Нотатку збережено' : noteStatus === 'saving' ? 'Збереження…' : noteStatus}</p>
-    {!alertsOnly && <details className="paper-trading"><summary>Паперова торгівля · симуляція</summary><p>Лише локальні записи, без реальних ордерів. Комісія {defaultExecution.feeBps} bps і прослизання {defaultExecution.slippageBps} bps за бік; funding N/A, у результат не включено. Ціна {quoteAvailable ? price : 'N/A — котирування відсутнє або застаріле'}.</p><label>Умовна позиція, USDT <input type="number" min="1" value={paperSize} onChange={(e) => setPaperSize(Number(e.target.value))} /></label><button disabled={!quoteAvailable || !(paperSize > 0)} onClick={() => paper('LONG')}>Паперовий LONG</button><button disabled={!quoteAvailable || !(paperSize > 0)} onClick={() => paper('SHORT')}>Паперовий SHORT</button>{openPaper.map((position) => <p key={position.id}>{position.symbol} {position.paper!.direction} · вхід {value(position.paper!.entry)} · {position.paper!.size} USDT <button disabled={!quoteAvailable || position.symbol !== symbol} onClick={() => paper(position.paper!.direction, position)}>Закрити паперову позицію</button></p>)}{notes.filter((n) => n.paper?.exit !== null && n.paper?.exit !== undefined).slice(0, 30).map((n) => <p key={n.id}>{n.symbol} {n.paper!.direction} · net без funding {value(n.paper!.pnl)} USDT</p>)}</details>}
+    {!alertsOnly && !historyOnly && <details className="paper-trading"><summary>Паперова торгівля · симуляція</summary><p>Лише локальні записи, без реальних ордерів. Комісія {defaultExecution.feeBps} bps і прослизання {defaultExecution.slippageBps} bps за бік; funding N/A, у результат не включено. Ціна {quoteAvailable ? price : 'N/A — котирування відсутнє або застаріле'}.</p><label>Умовна позиція, USDT <input type="number" min="1" value={paperSize} onChange={(e) => setPaperSize(Number(e.target.value))} /></label><button disabled={!quoteAvailable || !(paperSize > 0)} onClick={() => paper('LONG')}>Паперовий LONG</button><button disabled={!quoteAvailable || !(paperSize > 0)} onClick={() => paper('SHORT')}>Паперовий SHORT</button>{openPaper.map((position) => <p key={position.id}>{position.symbol} {position.paper!.direction} · вхід {value(position.paper!.entry)} · {position.paper!.size} USDT <button disabled={!quoteAvailable || position.symbol !== symbol} onClick={() => paper(position.paper!.direction, position)}>Закрити паперову позицію</button></p>)}{notes.filter((n) => n.paper?.exit !== null && n.paper?.exit !== undefined).slice(0, 30).map((n) => <p key={n.id}>{n.symbol} {n.paper!.direction} · net без funding {value(n.paper!.pnl)} USDT</p>)}</details>}
     <button onClick={() => download('signal-outcomes.csv', toCSV(outcomes as unknown as Record<string, unknown>[]))}>Виміряні результати сигналів CSV</button><button disabled={exporting} onClick={() => { void exportArchive() }}>{exporting ? 'Експорт…' : 'Повний архів журналу JSON'}</button><p>Для швидкого перегляду завантажуються до 1000 останніх записів кожного типу; показуються до 300 подій. Повний архів експортує всі записи та потребує відповідного обсягу пам’яті. Виміряних етапів результату: {outcomes.length}.</p>
     <div className="journal-events">{displayed.slice(0, 300).map((event) => <JournalEventRow key={event.id} event={event} snapshot={snapshotMap.get(event.snapshotId)} outcome={outcomeMap.get(event.snapshotId)} />)}</div>
   </section>

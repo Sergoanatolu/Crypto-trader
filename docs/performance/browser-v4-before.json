@@ -1,0 +1,18 @@
+{
+  "workload": "600 synthetic symbols, 2 TF, real fixture replayed, 20ms HTTP latency, 1ms pacing; not live throughput",
+  "label": "v4-before",
+  "elapsedMs": 14300,
+  "firstResultMs": 1134,
+  "pageTaskCpuSeconds": 9.321261000000002,
+  "pageJSHeapBytes": 95376204,
+  "requests": 1225,
+  "errors": [],
+  "uiFrameLatencyMs": 2.300000000046566,
+  "frameGaps": {
+    "count": 1361,
+    "p50": 7,
+    "p95": 34.599999999999454,
+    "max": 83.09999999999997
+  },
+  "progress": "1200/1200 · цикл 1 · помилок 0 · · 3600 ситуацій · 17:26:15\nОцінка — евристика, не ймовірність."
+}

@@ -1,19 +1,21 @@
 import { enrichSetup, type LiveFacts } from '../market/facts.ts'
-import { analyzeMarket, annotateProvisional } from './engine.ts'
+import { analyzeMarket } from './engine.ts'
 import { frameSeconds, higherFrame, type AnalysisConfig } from './config.ts'
 import { KlineStreams, mergeBars, parseKline, runtimeConfig } from './runtime.ts'
 import type { Bar } from '../levels.ts'
 import type { Report, ScanMarket, ScanRow } from './types.ts'
 import { SignalLedger, configHash, type SignalEvent, type SignalSnapshot } from './journal.ts'
 import { measureOutcome, type SignalOutcome } from './outcomes.ts'
-import { sniperStages, type SniperSettings } from './radar.ts'
+import { applyHunter, crossedBoundary, dataCurrent, distanceToBoundary, edgeAt, grade, hunterDefaults, isPreBreakout, readyReasons, type HunterPolicy } from './hunter.ts'
+import { HotStreams, type PriceEvent } from './hotStreams.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
   frames: string[]
   favorites: string[]
   config: AnalysisConfig
-  sniper?: SniperSettings
+  hunter?: HunterPolicy
+  watched?: string[]
   journal?: { events: SignalEvent[]; snapshots: SignalSnapshot[]; outcomes: SignalOutcome[] }
 }
 type Publish = (value: unknown) => void
@@ -23,14 +25,18 @@ const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, re
   signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort()
 })
 export async function runSession(command: ScanCommand, signal: AbortSignal, publish: Publish, liveMarkets = new Map(command.markets.map((m) => [m.symbol, m])), liveFacts = new Map<string, LiveFacts>()) {
-  const { config: cfg, frames, markets } = command
+  const { frames, markets } = command
+  const policy = command.hunter ?? hunterDefaults
+  const cfg = applyHunter(command.config, policy)
+  const contextFrames = (frame: string) => policy.higherFrames.filter((value) => frameSeconds(value) > frameSeconds(frame))
+  const priorityContext = (frame: string) => contextFrames(frame).includes(higherFrame(frame)) ? higherFrame(frame) : contextFrames(frame)[0]
   const cache = new Map<string, { bars: Bar[]; at: number }>(), reports = new Map<string, { signature: string; report: Report }>()
-  const inflight = new Map<string, Promise<Bar[]>>(), forming = new Map<string, Bar>(), dirty = new Set<string>(), repair = new Set<string>()
-  const previousRows = new Map<string, ScanRow[]>(), transitions = new Map<string, { status: string; at: number }>()
+  const inflight = new Map<string, Promise<Bar[]>>(), dirty = new Set<string>(), repair = new Set<string>()
+  const previousRows = new Map<string, ScanRow[]>(), transitions = new Map<string, number>()
   const signalAges = new Map<string, { status: string; time: number; first: number }>()
   const jobs = markets.flatMap((market) => frames.map((frame) => ({ market, frame, key: `${market.symbol}:${frame}` })))
   const lookup = new Map(jobs.map((job) => [job.key, job])), favorites = new Set(command.favorites)
-  const keys = [...new Set([[...frames].sort((a, b) => frameSeconds(a) - frameSeconds(b)).flatMap((frame) => markets.map((m) => `${m.symbol}:${frame}`)), jobs.map((j) => `${j.market.symbol}:${higherFrame(j.frame)}`)].flat())]
+  const keys = [...new Set([[...frames].sort((a, b) => frameSeconds(a) - frameSeconds(b)).flatMap((frame) => markets.map((m) => `${m.symbol}:${frame}`)), jobs.flatMap((j) => priorityContext(j.frame) ? [`${j.market.symbol}:${priorityContext(j.frame)}`] : [])].flat())]
   let reserved = 0, cooldown = 0, requests = 0, failures = 0, computeMs = 0, cycle = 0, completed = 0, connection = { connected: 0, total: 0, streams: 0, at: 0 }
   const started = Date.now(), coverage = new Set<string>()
   let activeHTTP = 0, dirtyBusy = false, processingLagMs = 0
@@ -53,20 +59,112 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   for (const outcome of command.journal?.outcomes ?? []) {
     if (outcome.snapshotId.startsWith(prefix)) milestones.set(outcome.snapshotId, Math.max(outcome.milestone, milestones.get(outcome.snapshotId) ?? 0))
   }
-  const streams = new KlineStreams(keys, (key, bar, closed) => {
+  const watchlist = new Map<string, Map<string, ScanRow[]>>()
+  const latestPrice = new Map<string, PriceEvent>()
+  const activeLive = new Map<string, Map<string, ScanRow>>()
+  const failedLive = new Map<string, number>()
+  const needsPriceSeed = new Set<string>()
+  const hotSymbols = new Set<string>()
+  const liveSamples: number[] = []
+  const watchedRows = new Set<string>()
+  const emitAlerts = (rows: ScanRow[], now: number) => rows.filter((row) => {
+    if (!['APPROACHING', 'READY', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT'].includes(row.status)) return false
+    const key = `${row.id}:${row.status}:${row.confirmed}`
+    if (now - (transitions.get(key) ?? 0) < runtimeConfig.alertCooldownMs) return false
+    transitions.set(key, now)
+    return true
+  })
+  const emitRows = (symbol: string, frame: string, rows: ScanRow[], newRows: ScanRow[], provisional = false) => {
+    const records = ledger.ingest(newRows, cfg, Date.now(), provisional)
+    const ids = new Set(records.events.map((event) => event.decision.id))
+    publish({ type: 'result', symbol, frame, rows, alerts: emitAlerts(newRows.filter((row) => ids.has(row.id)), Date.now()), records, outcomes: [] })
+  }
+
+  const receivePrice = (event: PriceEvent) => {
+    const now = Date.now()
+    if (signal.aborted || event.at < now - 10000 || event.at > now + 5000) return
+    const active = watchlist.get(event.symbol)
+    if (!active?.size) return
+    const previous = latestPrice.get(event.symbol)
+    if (previous && event.at <= previous.at) return
+    latestPrice.set(event.symbol, event)
+    if (needsPriceSeed.delete(event.symbol)) return
+    for (const [key, candidates] of active) {
+      if (repair.has(key)) continue
+      const live = activeLive.get(key) ?? new Map<string, ScanRow>()
+      const fired: ScanRow[] = []
+      for (const candidate of candidates) {
+        if (!dataCurrent(candidate, now) || live.has(candidate.id) || failedLive.has(candidate.id) || candidate.level.createdAt * 1000 > event.at) continue
+        const prior = previous && previous.at >= candidate.updatedAt * 1000 ? previous : { price: candidate.price, at: candidate.updatedAt * 1000 }
+        if (event.at < prior.at || !crossedBoundary(candidate.direction, prior.price, event.price,
+          edgeAt(candidate.level, candidate.direction, prior.at / 1000), edgeAt(candidate.level, candidate.direction, event.at / 1000))) continue
+        const row: ScanRow = {
+          ...candidate, status: 'BREAKOUT', confirmed: false, dataQuality: 'live', rvol: null,
+          confirmationScore: undefined, confirmationFactors: undefined, livePrice: event.price,
+          checkedAt: now, observedAt: now, priceSource: event.source, eventAt: event.at / 1000, updatedAt: event.at / 1000, signalTime: event.at / 1000,
+          level: { ...candidate.level, ...distanceToBoundary(candidate, event.price, event.at / 1000) },
+        }
+        fired.push(row)
+        live.set(row.id, row)
+      }
+      if (!fired.length) continue
+      activeLive.set(key, live)
+      liveSamples.push(Math.max(0, now - event.at))
+      if (liveSamples.length > 1024) liveSamples.shift()
+      const rows = (previousRows.get(key) ?? []).filter((row) => !live.has(row.id))
+      emitRows(event.symbol, fired[0].frame, [...rows, ...live.values()], fired, true)
+    }
+  }
+  const hot = new HotStreams(markets.map((market) => market.symbol), receivePrice, (symbols) => {
+    for (const symbol of symbols) {
+      latestPrice.delete(symbol)
+      needsPriceSeed.add(symbol)
+    }
+  })
+  const refreshHot = () => {
+    hotSymbols.clear()
+    watchedRows.clear()
+    for (const id of command.watched ?? []) watchedRows.add(id)
+    for (const [symbol, entries] of watchlist) {
+      if ([...entries.values()].some((rows) => rows.some((row) => dataCurrent(row, Date.now())
+        && (row.status === 'READY' || watchedRows.has(row.id) || row.level.distancePct <= policy.distancePct / 2)))) hotSymbols.add(symbol)
+    }
+    hot.sync(hotSymbols)
+  }
+  const hotTimer = setInterval(refreshHot, 500)
+  const markRepair = (key: string) => {
+    repair.add(key)
+    reports.delete(key)
+    activeLive.delete(key)
+    const job = lookup.get(key)
+    const rows = previousRows.get(key)
+    if (job && rows?.length) {
+      needsPriceSeed.add(job.market.symbol)
+      watchlist.get(job.market.symbol)?.delete(key)
+      publish({ type: 'result', symbol: job.market.symbol, frame: job.frame,
+        rows: rows.map((row) => ({ ...row, dataQuality: 'repairing', freshUntil: 0 })), alerts: [],
+        records: { snapshots: [], events: [] }, outcomes: [] })
+    }
+  }
+  const streams = new KlineStreams(keys, (key, bar, closed, eventAt) => {
     if (signal.aborted) return
-    if (!closed) { if (lookup.has(key)) forming.set(key, bar); return }
+    if (!closed) {
+      if (lookup.has(key)) {
+        receivePrice({ symbol: key.split(':')[0], price: bar.close, at: eventAt ?? Date.now(), source: 'base' })
+      }
+      return
+    }
     const [symbol, frame] = key.split(':')
     closedAt.set(key, Date.now())
     const existing = cache.get(key)
     if (!existing) return
     const merged = mergeBars(existing.bars, [bar], key.split(':')[1], cfg.history)
-    cache.set(key, { bars: merged.bars, at: Date.now() }); forming.delete(key)
-    if (merged.gap) repair.add(key)
+    cache.set(key, { bars: merged.bars, at: Date.now() })
+    if (merged.gap) markRepair(key)
     if (lookup.has(key)) dirty.add(key)
     // A new HTF close affects its dependent lower-timeframe scores too.
-    for (const lower of frames) if (higherFrame(lower) === frame) dirty.add(`${symbol}:${lower}`)
-  }, (state) => { for (const key of state.repairKeys ?? []) if (cache.has(key)) repair.add(key); connection = state; publish({ type: 'connection', ...state }) })
+    for (const lower of frames) if (contextFrames(lower).includes(frame)) dirty.add(`${symbol}:${lower}`)
+  }, (state) => { for (const key of state.repairKeys ?? []) if (cache.has(key)) markRepair(key); connection = state; publish({ type: 'connection', ...state }) })
   streams.start()
   const load = (symbol: string, frame: string): Promise<Bar[]> => {
     const key = `${symbol}:${frame}`, existing = cache.get(key), at = Date.now(), seconds = frameSeconds(frame)
@@ -96,10 +194,6 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       // A closed delta can arrive while REST is in flight. Keep the later observation.
       const latest = cache.get(key)
       const parsed = raw.map(parseKline)
-      const stillForming = parsed.at(-1)
-      if (lookup.has(key) && stillForming && (stillForming.time + seconds) * 1000 > requestedAt
-        && stillForming.time > (latest?.bars.at(-1)?.time ?? 0)
-        && stillForming.time > (forming.get(key)?.time ?? 0)) forming.set(key, stillForming)
       const incoming = parsed.filter((bar) => (bar.time + seconds) * 1000 <= requestedAt)
       if (!incoming.length && !existing) throw new Error('No closed OHLCV')
       const merged = mergeBars(existing?.bars ?? [], latest !== existing ? mergeBars(incoming, latest?.bars.slice(-1) ?? [], frame, cfg.history).bars : incoming, frame, cfg.history)
@@ -115,13 +209,12 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
     try {
       const bars = await load(market.symbol, frame)
       if (signal.aborted) return
-      const higher = cache.get(`${market.symbol}:${higherFrame(frame)}`)?.bars
-      const closed = (items: Bar[], f: string) => {
-        const tail = items.at(-1)
-        return tail && (tail.time + frameSeconds(f)) * 1000 <= Date.now() ? tail : items.at(-2)
-      }
+      const higherSeries = contextFrames(frame).flatMap((tf) => {
+        const contextKey = `${market.symbol}:${tf}`, value = cache.get(contextKey)
+        return value && !repair.has(contextKey) ? [{ frame: tf, bars: value.bars }] : []
+      })
       const fingerprint = (b?: Bar) => b ? `${b.time}:${b.open}:${b.high}:${b.low}:${b.close}:${b.volume}` : ''
-      const signature = `${fingerprint(closed(bars, frame))}:${fingerprint(closed(higher ?? [], higherFrame(frame)))}:${bars[0]?.time}`
+      const signature = `${fingerprint(bars.at(-1))}:${higherSeries.map((series) => fingerprint(series.bars.at(-1))).join(':')}:${bars[0]?.time}`
       const cached = reports.get(key), at = performance.now()
       const received = closedAt.get(key)
       if (received !== undefined) {
@@ -131,50 +224,84 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         lagSamples.push(processingLagMs)
         if (lagSamples.length > 1024) lagSamples.shift()
       }
-      const live = forming.get(key)
-      const currentBars = live && live.time > (bars.at(-1)?.time ?? 0) && (live.time + frameSeconds(frame)) * 1000 > Date.now()
-        ? [...bars, live] : bars
-      const report = cached?.signature === signature
-        ? annotateProvisional(cached.report, currentBars, Date.now(), cfg)
-        : analyzeMarket({ symbol: market.symbol, frame, bars: currentBars, higherBars: higher, higherFrame: higherFrame(frame), tickSize: market.tickSize }, cfg)
-      computeMs += performance.now() - at
-      if (cached?.signature !== signature) report.setups = report.setups.map((setup) => enrichSetup(setup, liveFacts.get(market.symbol), cfg, setup.updatedAt * 1000))
-      report.provisional = report.provisional.map((setup) => enrichSetup(setup, liveFacts.get(market.symbol), cfg, Date.now()))
-      reports.set(key, { signature, report })
-      // Do not publish identical closed snapshots every cycle. Provisional rows
-      // get a throttled refresh, never a historical signal event.
-      if (cached?.signature === signature && !report.provisional.length && !cached.report.provisional.length) return
       const currentMarket = liveMarkets.get(market.symbol) ?? market
-      const rows: ScanRow[] = [...report.setups, ...report.provisional].map((r) => ({ ...r, quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt ?? started, checkedAt: Date.now(), freshUntil: (report.asOf + frameSeconds(frame) * 2) * 1000 + 15000 }))
-      for (const row of rows.filter((r) => r.confirmed)) {
-        const previous = signalAges.get(row.id)
-        row.firstDetectedAt = previous?.first ?? row.updatedAt
-        if (previous?.status === row.status) row.signalTime = previous.time
-        else signalAges.set(row.id, { status: row.status, time: row.signalTime, first: row.firstDetectedAt })
-        if (command.sniper) {
-          row.sniperPolicy = command.sniper
-          const decision = sniperStages([row], command.sniper, row.checkedAt)
-          row.sniperRejection = decision.rejected.get(row.id) ?? null
+      const now = Date.now()
+      const last = bars.at(-1)!
+      const freshUntil = (last.time + frameSeconds(frame) * 2) * 1000 + 15000
+      const current = !repair.has(key) && now <= freshUntil
+      const reusable = cached?.signature === signature
+      const report = reusable ? cached.report : analyzeMarket({
+        symbol: market.symbol, frame, bars, higherSeries, tickSize: market.tickSize, hunterPolicy: policy,
+      }, cfg)
+      computeMs += performance.now() - at
+      if (!report.issues.length && current) coverage.add(market.symbol)
+      reports.set(key, { signature, report })
+      const rows: ScanRow[] = []
+      for (const setup of report.setups) {
+        if (isPreBreakout(setup) && failedLive.has(setup.id)) continue
+        const contextual = enrichSetup(setup, liveFacts.get(market.symbol), cfg, setup.updatedAt * 1000)
+        const enriched = grade(contextual, policy)
+        const reasons = readyReasons(enriched, policy, { current, volume: currentMarket.quoteVolume })
+        const status = isPreBreakout(enriched) ? (reasons.length ? 'APPROACHING' : 'READY') : enriched.status
+        const previous = signalAges.get(enriched.id)
+        const transition = previous?.status !== status
+        const eventAt = transition && (status === 'READY' || status === 'APPROACHING') ? enriched.updatedAt : enriched.eventAt ?? enriched.updatedAt
+        const row: ScanRow = { ...enriched, status, rejected: reasons, hunterPolicy: policy,
+          quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt,
+          firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
+          signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
+        if (transition) signalAges.set(row.id, { status, first: row.firstDetectedAt!, time: row.signalTime })
+        rows.push(row)
+      }
+      const previous = previousRows.get(key) ?? []
+      // Do not ship identical closed rows on every global pass. A readiness or
+      // data-quality transition still publishes even if the candle is unchanged.
+      if (reusable && previous.length === rows.length && rows.every((row, index) => previous[index]?.id === row.id
+        && previous[index]?.status === row.status && previous[index]?.dataQuality === row.dataQuality && previous[index]?.levelScore === row.levelScore)) return
+      const watch = watchlist.get(market.symbol) ?? new Map<string, ScanRow[]>()
+      const candidates = rows.filter((row) => current && isPreBreakout(row) && row.levelScore >= policy.minNearQuality
+        && (row.level.distancePct <= policy.distancePct * 2 || watchedRows.has(row.id)))
+      if (candidates.length) watch.set(key, candidates)
+      else watch.delete(key)
+      if (watch.size) watchlist.set(market.symbol, watch)
+      else { watchlist.delete(market.symbol); latestPrice.delete(market.symbol) }
+      const live = activeLive.get(key)
+      if (live) for (const [id, attempted] of live) {
+        if ((last.time + frameSeconds(frame)) * 1000 < attempted.updatedAt * 1000) continue
+        live.delete(id)
+        const resolved = rows.find((row) => row.id === id)
+        if (current && resolved && isPreBreakout(resolved)) {
+          const edge = edgeAt(attempted.level, attempted.direction, now / 1000)
+          if (attempted.direction === 'LONG' ? resolved.price <= edge : resolved.price >= edge) {
+            failedLive.set(id, now + cfg.history * frameSeconds(frame) * 1000)
+            const index = rows.findIndex((row) => row.id === id)
+            rows.splice(index, 1)
+            watch.set(key, (watch.get(key) ?? []).filter((row) => row.id !== id))
+            emitRows(market.symbol, frame, rows, [{ ...attempted, status: 'FALSE_BREAKOUT',
+              observedAt: now, eventAt: last.time + frameSeconds(frame), updatedAt: last.time + frameSeconds(frame) }], true)
+          }
         }
       }
+      if (live && !live.size) activeLive.delete(key)
       const ids = new Set(rows.filter((r) => r.confirmed).map((r) => r.id))
       const invalidated = report.issues.length ? [] : (previousRows.get(key) ?? []).filter((r) => r.confirmed && r.status !== 'INVALIDATED' && !ids.has(r.id)).map((r): ScanRow => ({ ...r, status: 'INVALIDATED', updatedAt: Date.now() / 1000, checkedAt: Date.now() }))
-      previousRows.set(key, rows.filter((r) => r.confirmed)); rows.push(...invalidated)
-      const alerts: ScanRow[] = []
-      for (const row of rows.filter((r) => r.confirmed)) {
-        const prior = transitions.get(row.id)
-        if (prior?.status !== row.status) {
-          const emitted = prior && Date.now() - prior.at >= runtimeConfig.alertCooldownMs
-            && ['READY', 'BREAKOUT', 'CONFIRMED', 'RETEST'].includes(row.status)
-          if (emitted) alerts.push(row)
-          transitions.set(row.id, { status: row.status, at: emitted ? Date.now() : prior?.at ?? 0 })
-        }
-      }
-      if (!report.issues.length) coverage.add(market.symbol)
-      const records = ledger.ingest(rows, cfg), tracked = [...(snapshots.get(key) ?? []), ...records.snapshots]
-      snapshots.set(key, tracked.filter((s) => Date.now() / 1000 - s.detectedAt < 240 * 60 + frameSeconds(frame)).slice(-100))
-      const outcomes = tracked.map((s) => measureOutcome(s, bars)).filter((o) => { if (!o.milestone || (milestones.get(o.snapshotId) ?? 0) >= o.milestone) return false; milestones.set(o.snapshotId, o.milestone); return true })
-      publish({ type: 'result', symbol: market.symbol, frame, report: { consolidation: report.consolidation, issues: report.issues }, rows, alerts, config: cfg, records, outcomes })
+      previousRows.set(key, rows)
+      const journalRows = current ? [...rows.filter((row) => row.levelScore >= policy.minNearQuality), ...invalidated] : []
+      const records = ledger.ingest(journalRows, cfg, now)
+      const journalIds = new Set(records.events.map((event) => event.decision.id))
+      const alerts = emitAlerts(journalRows.filter((row) => journalIds.has(row.id) && (
+        cycle > 0 || row.status === 'APPROACHING' || (row.eventAt ?? 0) * 1000 >= started
+      )), now)
+      const tracked = [...(snapshots.get(key) ?? []), ...records.snapshots]
+        .filter((snapshot) => now / 1000 - snapshot.detectedAt < 240 * 60 + frameSeconds(frame)).slice(-100)
+      snapshots.set(key, tracked)
+      const outcomes = tracked.map((snapshot) => measureOutcome(snapshot, bars)).filter((outcome) => {
+        if (!outcome.milestone || (milestones.get(outcome.snapshotId) ?? 0) >= outcome.milestone) return false
+        milestones.set(outcome.snapshotId, outcome.milestone)
+        return true
+      })
+      const visible = live ? [...rows.filter((row) => !live.has(row.id)), ...live.values()] : rows
+      publish({ type: 'result', symbol: market.symbol, frame, rows: visible, alerts, records, outcomes, issues: report.issues })
     } catch (error) {
       if (signal.aborted) return
       failures++; publish({ type: 'error', symbol: market.symbol, frame, message: String(error) })
@@ -186,15 +313,16 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
     if (!force && at - lastProgress < 100) return
     lastProgress = at
     const sorted = [...lagSamples].sort((a, b) => a - b)
+    const live = [...liveSamples].sort((a, b) => a - b)
     publish({ type: 'progress', completed, total: jobs.length, failed: failures, cycle, at,
       symbol: job?.market.symbol ?? '', frame: job?.frame ?? '', requests, computeMs, elapsedMs: at - started,
       coveredPairs: coverage.size, totalPairs: markets.length, streamConnected: connection.connected,
-      streamTotal: connection.total, cacheEntries: cache.size, processingLagMs, activeHTTP, bootstrapMs, closedUpdates, contextReady,
+      streamTotal: connection.total, cacheEntries: cache.size, processingLagMs, activeHTTP, bootstrapMs, closedUpdates, contextReady, watchCount: watchlist.size, hotCount: hotSymbols.size, hotLagP95: live[Math.floor(live.length * 0.95)],
       lagP50: sorted[Math.floor(sorted.length * 0.5)], lagP95: sorted[Math.floor(sorted.length * 0.95)], queue: dirty.size })
   }
   const drain = setInterval(() => {
     if (dirtyBusy || signal.aborted) return
-    const keys = [...dirty].filter((key) => lookup.has(key) && cache.has(key)).slice(0, 60)
+    const keys = [...dirty].filter((key) => lookup.has(key) && cache.has(key)).sort((a, b) => Number(hotSymbols.has(lookup.get(b)!.market.symbol)) - Number(hotSymbols.has(lookup.get(a)!.market.symbol))).slice(0, 60)
     if (!keys.length) return
     keys.forEach((key) => dirty.delete(key)); dirtyBusy = true
     void (async () => { for (const key of keys) await process(lookup.get(key)!); progress() })().catch((e) => { if (!signal.aborted) publish({ type: 'error', message: String(e) }) }).finally(() => { dirtyBusy = false })
@@ -213,18 +341,20 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       progress(undefined, true)
       // Only candidates with a visible setup need a separate HTF REST bootstrap.
       // Existing HTF scan jobs already populate the same cache.
-      const htfJobs = ordered.filter(({ key }) => reports.get(key)?.report.setups.length)
+      const htfJobs = ordered.filter(({ key }) => cycle === 0
+        ? reports.get(key)?.report.setups.some((row) => row.levelScore >= policy.minNearQuality && row.level.distancePct <= policy.distancePct * 2)
+        : watchlist.get(lookup.get(key)!.market.symbol)?.has(key))
+        .flatMap((job) => (cycle === 0 ? [priorityContext(job.frame)].filter(Boolean) : contextFrames(job.frame)).map((tf) => ({ job, tf })))
       let htfCursor = 0
       await Promise.all(Array.from({ length: runtimeConfig.concurrency }, async () => {
         while (htfCursor < htfJobs.length && !signal.aborted) {
-          const job = htfJobs[htfCursor++]
+          const { job, tf: htf } = htfJobs[htfCursor++]
           try {
-            const htf = higherFrame(job.frame)
             const previous = cache.get(`${job.market.symbol}:${htf}`)?.bars
             const next = await load(job.market.symbol, htf)
             if (next !== previous) dirty.add(job.key)
           } catch (error) {
-            if (!signal.aborted) publish({ type: 'error', symbol: job.market.symbol, frame: higherFrame(job.frame), message: String(error) })
+            if (!signal.aborted) publish({ type: 'error', symbol: job.market.symbol, frame: htf, message: String(error) })
           }
         }
       }))
@@ -241,7 +371,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const active = new Set([...snapshots.values()].flatMap((rows) => rows.map((row) => row.id)))
         for (const id of milestones.keys()) if (!active.has(id)) milestones.delete(id)
       }
+      if (transitions.size > 20000) for (const [id, at] of transitions) if (Date.now() - at > runtimeConfig.alertCooldownMs) transitions.delete(id)
+      for (const [id, expiry] of failedLive) if (expiry <= Date.now()) failedLive.delete(id)
+      while (failedLive.size > 40000) failedLive.delete(failedLive.keys().next().value!)
       cycle++
     }
-  } finally { clearInterval(drain); streams.stop(); cache.clear(); forming.clear() }
+  } finally { clearInterval(drain); clearInterval(hotTimer); hot.stop(); streams.stop(); cache.clear() }
 }

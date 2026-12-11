@@ -53,13 +53,14 @@ export function validateBreakouts(events: Setup[], bars: Bar[], frame: string, a
     if (index === undefined || !(fixedATR > 0)) continue
     seen.add(setup.id)
     const weighted = (emphasis: string[]) => {
-      const max = setup.factors.reduce((sum, factor) => sum + factor.weight * (emphasis.includes(factor.name) ? 1.5 : 1), 0)
-      const points = setup.factors.reduce((sum, factor) => sum + (factor.value ?? 0) * factor.weight * (emphasis.includes(factor.name) ? 1.5 : 1), 0)
-      return max ? points / max : setup.breakoutScore
+      const factors = setup.confirmationFactors ?? setup.factors
+      const max = factors.reduce((sum, factor) => sum + factor.weight * (emphasis.includes(factor.name) ? 1.5 : 1), 0)
+      const points = factors.reduce((sum, factor) => sum + (factor.value ?? 0) * factor.weight * (emphasis.includes(factor.name) ? 1.5 : 1), 0)
+      return max ? points / max : setup.confirmationScore ?? setup.breakoutScore
     }
     confirmed.push({ index, direction: setup.direction, atr: fixedATR, boundary: setup.level.price,
       stop: setup.scenario?.invalidation ?? (setup.direction === 'LONG' ? setup.level.low : setup.level.high),
-      score: setup.breakoutScore, strategy: setup.strategy ?? 'level',
+      score: setup.confirmationScore ?? setup.breakoutScore, strategy: setup.strategy ?? 'level',
       alternatives: { structure: weighted(['level', 'compression', 'confluence']), volume: weighted(['volume', 'flow']) } })
   }
 
@@ -105,13 +106,14 @@ export function validateBreakouts(events: Setup[], bars: Bar[], frame: string, a
   const { model, threshold } = calibration
   const calibrated = confirmed.filter((event) => scoreOf(event, model) >= threshold)
   const ready = new Map<string, Setup>()
+  const earlyEntries: Setup[] = []
   const leads: number[] = []
   let readyCount = 0
   for (const setup of events) {
     const index = idx.get(setup.updatedAt)
     if (index === undefined) continue
     if (setup.status === 'READY' && !ready.has(setup.id) && index + horizon < bars.length) {
-      ready.set(setup.id, setup); readyCount++
+      ready.set(setup.id, setup); earlyEntries.push(setup); readyCount++
     }
     const first = ready.get(setup.id)
     if (first && ['BREAKOUT', 'CONFIRMED', 'FALSE_BREAKOUT', 'INVALIDATED'].includes(setup.status)) {
@@ -120,6 +122,12 @@ export function validateBreakouts(events: Setup[], bars: Bar[], frame: string, a
       ready.delete(setup.id)
     }
   }
+  const referenceTest = summarize(baseline, validationEnd, bars.length).positive
+  const coveredEarly = referenceTest.filter(({ event }) => earlyEntries.some((setup) => {
+    const index = idx.get(setup.updatedAt)
+    return index !== undefined && index >= validationEnd && index < event.index && event.index - index <= horizon
+      && event.direction === setup.direction && Math.abs(event.boundary - setup.level.price) <= event.atr
+  })).length
   return {
     definition: 'Next open, +2 fixed signal ATR before invalidation within 20 bars. Same-bar conflict counts as failure.',
     reference: 'Independent previous 20-bar high/low close break. Recall matches successful events within 3 bars and 1 ATR.',
@@ -135,6 +143,7 @@ export function validateBreakouts(events: Setup[], bars: Bar[], frame: string, a
     }),
     byStrategy: Object.fromEntries([...new Set(confirmed.map((event) => event.strategy))]
       .map((strategy) => [strategy, metrics(confirmed.filter((event) => event.strategy === strategy), validationEnd, bars.length)])),
-    early: { readyCount, brokeInHorizon: leads.length, meanLeadMinutes: leads.length ? leads.reduce((sum, lead) => sum + lead, 0) / leads.length : null },
+    early: { readyCount, brokeInHorizon: leads.length, meanLeadMinutes: leads.length ? leads.reduce((sum, lead) => sum + lead, 0) / leads.length : null,
+      referenceTestEvents: referenceTest.length, missedTestEvents: referenceTest.length - coveredEarly },
   }
 }

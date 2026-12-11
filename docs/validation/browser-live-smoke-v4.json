@@ -1,0 +1,12 @@
+{
+  "javascriptErrors": [],
+  "pairs": 522,
+  "firstCoveredMs": 919,
+  "baseCycleMs": 102638,
+  "status": "522/522 · помилок 0",
+  "diagnostics": "Watchlist 174 · Hot Zone 44 · WS 7/7 · REST 526 · p50/p95 116/3012 мс · Hot p95 0 мс · Старт 102.1 с",
+  "modes": "NEAR LEVEL 72\nREADY 0\nBREAKOUT 284\nRETEST 137",
+  "depthAndTrades": true,
+  "backtest": "count\n70.00\nwinRate\n32.86\nprofitFactor\n0.49\nexpectancy\n-1.76\nmaximumDrawdownPct\n1.32\nnet\n-123.48\nmfePct\n0.40\nmaePct\n0.41\ntargetRate\n31.43\nfundingComplete\ntrue",
+  "observedAt": "2026-12-11T15:45:22.470Z"
+}

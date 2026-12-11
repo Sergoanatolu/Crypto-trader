@@ -18,12 +18,39 @@ export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: Ana
       if (!slopes.length) continue
       const slope = median(slopes), intercept = median(sample.map((p) => p.price - slope * p.index))
       const at = (i: number) => intercept + slope * i
-      const touches = sample.filter((p, i) => Math.abs(p.price - at(p.index)) <= a * cfg.trendToleranceATR && (i === 0 || p.index - sample[i - 1].index >= cfg.independentBars))
+      const touches: Pivot[] = []
+      for (const point of sample) {
+        if (Math.abs(point.price - at(point.index)) > a * cfg.trendToleranceATR) continue
+        const previous = touches.at(-1)
+        if (previous) {
+          if (point.index - previous.index < cfg.independentBars) continue
+          const departed = bars.slice(previous.index + 1, point.index).some((bar, offset) => {
+            const index = previous.index + 1 + offset
+            const distance = kind === 'high' ? at(index) - bar.high : bar.low - at(index)
+            return distance >= (cfg.zoneATR + cfg.touchDepartureATR) * atr[index]
+          })
+          if (!departed) continue
+        }
+        touches.push(point)
+      }
       if (touches.length < 2 || touches.at(-1)!.index - touches[0].index < tq.minSpan || end - touches.at(-1)!.index > tq.maxAge) continue
       const from = touches[0].index
+      const reactions = touches.flatMap((point) => {
+        const after = bars.slice(point.index + 1, point.confirmedAt + 1)
+        if (!after.length || point.atr <= 0) return []
+        const move = kind === 'high' ? point.price - Math.min(...after.map((bar) => bar.low))
+          : Math.max(...after.map((bar) => bar.high)) - point.price
+        return [Math.max(0, move / point.atr)]
+      })
+      const volumes = touches.flatMap((point) => {
+        const baseline = point.index >= 20 ? mean(bars.slice(point.index - 20, point.index).map((bar) => bar.volume)) : 0
+        return baseline > 0 ? [bars[point.index].volume / baseline] : []
+      })
       const violations = bars.slice(from).filter((bar, offset) => (kind === 'high' ? Math.max(bar.open, bar.close) - at(from + offset) : at(from + offset) - Math.min(bar.open, bar.close)) > a * cfg.trendToleranceATR).length
       if (violations / (end - from + 1) > cfg.maxTrendViolations || at(end) <= 0) continue
-      candidates.push({ id: `${kind}:${touches[0].time}`, kind, from: bars[from].time, to: bars[end].time, availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + (bars[1].time - bars[0].time), startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, violations, geometry: Math.max(0, 1 - violations / (end - from + 1) - mean(touches.map((p) => Math.abs(p.price - at(p.index)) / (a * cfg.trendToleranceATR)))) * 100, ageBars: end - touches.at(-1)!.index, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)) })
+      candidates.push({ id: `${kind}:${touches[0].time}:${sample.at(-1)!.time}`, kind, from: bars[from].time, to: bars[end].time, availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + (bars[1].time - bars[0].time), startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, touchTimes: touches.map((p) => p.time), violations, geometry: Math.max(0, 1 - violations / (end - from + 1) - mean(touches.map((p) => Math.abs(p.price - at(p.index)) / (a * cfg.trendToleranceATR)))) * 100, ageBars: end - touches.at(-1)!.index, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)),
+        reaction: reactions.length ? 100 * (1 - Math.exp(-mean(reactions) / cfg.model.levelQuality.reactionScaleATR)) : undefined,
+        volumeQuality: volumes.length ? 100 * (1 - Math.exp(-mean(volumes) / cfg.model.levelQuality.volumeScale)) : undefined })
     }
     const best = candidates.sort((x, y) => y.score - x.score)[0]
     if (best) result.push(best)
@@ -116,22 +143,25 @@ export function detectConsolidation(bars: Bar[], atr: number[], frame: string, c
   const low = Math.min(...fit.map((b) => b.low)), high = Math.max(...fit.map((b) => b.high)), width = high - low
   if (width <= 0 || width / a > cfg.maxRangeATR) return null
   const count = (kind: 'high' | 'low') => {
-    let last = -cfg.independentBars, touches = 0, armed = true
+    let last = -cfg.independentBars, armed = true
+    const times: number[] = []
     window.forEach((bar, i) => {
       const distance = kind === 'high' ? high - bar.high : bar.low - low
       if (distance >= a * (cfg.zoneATR + cfg.touchDepartureATR)) armed = true
-      if (armed && Math.abs(distance) <= a * cfg.zoneATR && i - last >= cfg.independentBars) {
-        touches++; last = i; armed = false
+      if (armed && Math.abs(distance) <= a * cfg.zoneATR) {
+        armed = false
+        if (i - last >= cfg.independentBars) { times.push(bar.time); last = i }
       }
     })
-    return touches
+    return times
   }
-  const touchesHigh = count('high'), touchesLow = count('low')
+  const highTimes = count('high'), lowTimes = count('low')
+  const touchesHigh = highTimes.length, touchesLow = lowTimes.length
   const contained = window.filter((b) => b.close >= low && b.close <= high).length / window.length
   const drift = Math.abs(fit.at(-1)!.close - fit[0].open) / width
   if (touchesHigh < 2 || touchesLow < 2 || contained < cfg.model.consolidation.minContained || drift > cfg.model.consolidation.maxDrift) return null
   const ratio = mean(atr.slice(-10)) / (mean(atr.slice(-50, -25)) || a)
   const score = Math.round(clamp(25 + contained * 20 + Math.min(6, touchesHigh + touchesLow) * 5 + (ratio < cfg.model.consolidation.atrRatio ? 15 : 0) + (1 - drift) * 10))
   const price = window.at(-1)!.close
-  return { low, high, start: window[0].time, end: window.at(-1)!.time, bars: window.length, minutes: window.length * frameSeconds(frame) / 60, widthPct: width / price * 100, widthATR: width / a, contained, touchesHigh, touchesLow, position: (price - low) / width, score, status: price > high + a * cfg.breakATR || price < low - a * cfg.breakATR ? 'BREAKOUT' : 'CONSOLIDATION' }
+  return { low, high, start: window[0].time, end: window.at(-1)!.time, bars: window.length, minutes: window.length * frameSeconds(frame) / 60, widthPct: width / price * 100, widthATR: width / a, contained, highTimes, lowTimes, touchesHigh, touchesLow, position: (price - low) / width, score, status: price > high + a * cfg.breakATR || price < low - a * cfg.breakATR ? 'BREAKOUT' : 'CONSOLIDATION' }
 }

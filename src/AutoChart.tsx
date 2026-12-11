@@ -5,7 +5,7 @@ import { fetchBars } from './marketBars'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
 import { findStructureLevels } from './structureLevels'
 import { useEffect, useRef, useState } from 'react'
-import { CandlestickSeries, ColorType, createChart, LineSeries } from 'lightweight-charts'
+import { CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries } from 'lightweight-charts'
 import type { ISeriesApi, UTCTimestamp } from 'lightweight-charts'
 import { findLevels, kyivDay } from './levels'
 import type { Bar, Level } from './levels'
@@ -21,7 +21,7 @@ import { defaultTimeframes, decodeTimeframes } from './timeframes'
 
 const frames = defaultTimeframes
 
-export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, hunter = false }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; hunter?: boolean }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -107,6 +107,8 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
   useEffect(() => { alertMonitor.current = alerts.evaluate }, [alerts.evaluate])
   const [day, setDay] = useState(kyivDay)
   const [retry, setRetry] = useState(0)
+  const [displayRVOL, setDisplayRVOL] = useState<number | null>(null)
+  const [showDrawing, setShowDrawing] = useState(false)
   const [showLevels, setShowLevels] = useState(false)
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -201,6 +203,16 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
       setSelectedLevel(nearest ? { identity, time: nearest.time, kind: nearest.kind, sourceFrame: nearest.sourceFrame } : null)
     }
     chart.subscribeClick(handleLevelClick)
+    const volume = hunter ? chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false }, 1) : null
+    if (volume) chart.panes()[1]?.setStretchFactor(0.22)
+    const volumePoint = (bar: Bar) => ({ time: bar.time as UTCTimestamp, value: bar.volume, color: bar.close >= bar.open ? '#4e957599' : '#a7585299' })
+    const updateRVOL = (bars: Bar[]) => {
+      if (!hunter) return
+      const seconds = duration
+      const closed = bars.filter((bar) => (bar.time + seconds) * 1000 <= Date.now()).slice(-21)
+      const baseline = closed.slice(0, -1).reduce((sum, bar) => sum + bar.volume, 0) / 20
+      setDisplayRVOL(closed.length === 21 && baseline > 0 ? closed.at(-1)!.volume / baseline : null)
+    }
     const loadOlder = async () => {
       if (stopped || !historyReady || loadingOlder || historyEnded) return
       loadingOlder = true
@@ -215,6 +227,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
           const range = chart.timeScale().getVisibleLogicalRange()
           const current = candles.data()
           candles.setData([...older.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })), ...current])
+          if (volume) volume.setData([...older.map(volumePoint), ...volume.data()])
           firstChartTime = older[0].time
           analysisBars = [...new Map([...older, ...analysisBars].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-6000)
           rebuildLevels(); refreshInsights()
@@ -247,6 +260,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
           const bar: Bar = { time: Number(k.t) / 1000, open: Number(k.o), high: Number(k.h), low: Number(k.l), close: Number(k.c), volume: Number(k.v) }
           if (!Object.values(bar).every(Number.isFinite) || bar.time < lastTime) return
           candles.update({ ...bar, time: bar.time as UTCTimestamp })
+          volume?.update(volumePoint(bar))
           onPrice(symbol, bar.close)
           livePrice = bar.close
           if (k.x === true) {
@@ -283,6 +297,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
         const priceFormat = { type: 'price' as const, precision: Math.max(0, -Math.round(Math.log10(minMove))), minMove }
         candles.applyOptions({ priceFormat })
         candles.setData(all.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })))
+        volume?.setData(all.map(volumePoint)); updateRVOL(all)
         setLoading(false)
         onPrice(symbol, all[all.length - 1].close)
         livePrice = all[all.length - 1].close
@@ -314,7 +329,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
     }
     void load()
     return () => { stopped = true; rebuildCurrent.current = () => {}; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
-  }, [symbol, frame, day, retry, onPrice])
+  }, [symbol, frame, day, retry, onPrice, hunter])
 
   const identity = `${symbol}-${frame}-${day}-${retry}`
   const boundaryItems = insights?.identity === identity ? insights.items : []
@@ -323,7 +338,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
 
   return <div ref={shell} className={`local-chart-shell auto-chart-shell${isFullscreen ? ' chart-fullscreen' : ''}`}>
     <div className="chart-header">
-      <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{[...new Set([...visibleFrames, frame])].map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button><button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Межі руху</button></div>
+      <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{[...new Set([...visibleFrames, frame])].map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button>{!hunter && <button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Межі руху</button>}{hunter && <button aria-pressed={showDrawing} onClick={() => setShowDrawing((value) => !value)}>Малювання</button>}</div>
       <button ref={fullscreenButton} className="chart-fullscreen-button" type="button" aria-label={isFullscreen ? 'Вийти з повного екрана' : 'На повний екран'} title={isFullscreen ? 'Вийти з повного екрана (Esc)' : 'На повний екран'} aria-pressed={isFullscreen} disabled={fullscreenPending} onClick={() => { void toggleFullscreen() }}>
         {isFullscreen ? <Minimize size={21} /> : <Maximize size={21} />}
       </button>
@@ -338,10 +353,11 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup }
     <div className="local-chart" ref={container} />
     {loading && <span className="chart-loading" role="status">Завантаження графіка…</span>}
     <button className="market-data-toggle" aria-expanded={showMarketData} onClick={() => setShowMarketData((v) => !v)}>Ринкові дані</button>
+    {hunter && <span className="hunter-rvol">Volume / RVOL {displayRVOL?.toFixed(2) ?? 'N/A'}</span>}
     {showMarketData && drawingApi?.identity === identity && <MarketAnalytics key={`market-${identity}`} symbol={symbol} frame={frame} api={drawingApi} onClose={() => setShowMarketData(false)} />}
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
-    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} />}
-    {drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
+    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} />}
+    {(!hunter || showDrawing) && drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>
 }

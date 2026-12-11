@@ -1,5 +1,6 @@
 export const scanFrames = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D']
 export const modelConfig = {
+  lifecycle: { falseBars: 12, activeBars: 25 },
   regime: { fastBars: 20, slowBars: 60, thresholdPct: 0.2 },
   liveFacts: { analyticsTTL: 60000, bookTTL: 10000, referenceBandPct: 0.1, notionalScale: 1000000, relativeStrengthScalePct: 2, oiScalePer5m: 0.1, cvdWeight: 70, oiWeight: 30 },
   levelQuality: {

@@ -44,16 +44,16 @@ test('price tick is a floor on the ATR zone and quality shows unknown coverage',
   assert.ok(level.qualityCoverage! < 100)
 })
 
-test('a first-close impulse requires both an aggressive body and confirmation volume', () => {
+test('one-close configuration requires the ATR buffer and threshold volume', () => {
   const bars = Array.from({ length: 30 }, (_, i) => ({
     time: i * 300, open: 100, high: 101, low: 99, close: 100, volume: 100,
   }))
   const pivot = { kind: 'high' as const, index: 1, confirmedAt: 4, time: bars[1].time, price: 104, atr: 1 }
   const impulse = { ...bars[29], open: 103, high: 106, close: 105.5, low: 102.9, volume: 200 }
-  const run = (last: Bar) => horizontalLevels([...bars.slice(0, -1), last], bars.map(() => 1), [pivot], '5m')[0]
+  const run = (last: Bar) => horizontalLevels([...bars.slice(0, -1), last], bars.map(() => 1), [pivot], '5m', { ...analysisConfig, confirmCloses: 1 })[0]
   assert.equal(run(impulse).status, 'CONFIRMED')
   assert.equal(run({ ...impulse, volume: 100 }).status, 'BREAKOUT')
-  assert.equal(run({ ...impulse, open: 105.4 }).status, 'BREAKOUT')
+  assert.equal(run({ ...impulse, close: 104.3 }).status, 'BREAKOUT')
 })
 
 test('related frames group only when time and zone overlap', () => {

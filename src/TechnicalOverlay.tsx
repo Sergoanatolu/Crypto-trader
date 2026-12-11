@@ -7,6 +7,7 @@ import { analysisConfig, frameSeconds, factorLabels, extraFactorLabels } from '.
 import { decodeScannerSettings } from './analysis/scannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
+import { edgeAt } from './analysis/hunter'
 
 const defaultLayers = { horizontal: true, trends: true, compression: true, consolidation: true, signals: true, minScore: 35, maxLevels: 8 }
 function decodeLayers(value: unknown) {
@@ -18,7 +19,7 @@ function decodeLayers(value: unknown) {
   if (Number.isFinite(saved.maxLevels)) result.maxLevels = Math.max(1, Math.min(20, saved.maxLevels!))
   return result
 }
-export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup }) {
+export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; focusedOnly?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), [report, setReport] = useState<Report | null>(null)
   const [layers, setLayers, storageError] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
   const [expanded, setExpanded] = useState(false), [error, setError] = useState('')
@@ -26,8 +27,8 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
   const snapshot = useRef({ report, layers, focusId, focusSetup })
   useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup } }, [report, layers, focusId, focusSetup])
   useEffect(() => {
-    if (!focusId || !report || focusedOnce.current === focusId) return
-    const setup = focusSetup ?? report.setups.find((s) => s.id === focusId)
+    if (!focusId || focusedOnce.current === focusId) return
+    const setup = focusSetup ?? report?.setups.find((s) => s.id === focusId)
     if (!setup) return
     const index = api.chart.timeScale().timeToIndex(setup.level.anchorTime as UTCTimestamp, true)
     if (index === null) return
@@ -35,6 +36,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
     api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, index - 20, api.candles.data().length - 300), to: api.candles.data().length + 5 })
   }, [report, focusId, focusSetup, api])
   useEffect(() => {
+    if (focusedOnly) return
     const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' })
     let signature = '', id = 0
     const refresh = () => {
@@ -51,7 +53,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
     instance.onerror = (event) => setError(event.message)
     refresh(); const interval = setInterval(refresh, 1500)
     return () => { clearInterval(interval); instance.terminate() }
-  }, [api, symbol, frame])
+  }, [api, symbol, frame, focusedOnly])
   useEffect(() => {
     const element = canvas.current, ctx = element?.getContext('2d')
     if (!element || !ctx) return
@@ -67,7 +69,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
       if (element.width !== Math.round(w * dpr) || element.height !== Math.round(h * dpr)) { element.width = Math.round(w * dpr); element.height = Math.round(h * dpr); element.style.width = `${w}px`; element.style.height = `${h}px` }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h)
       const { report: r, layers: l, focusId: focus, focusSetup: focusRow } = snapshot.current
-      if (r) {
+      if (r || focusRow) {
         const labelRows: number[] = []
         const y = (price: number) => api.candles.priceToCoordinate(price)
         const x = (time: number) => {
@@ -84,13 +86,16 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
           if (left === null || right === null || top === null || bottom === null) return
           ctx.fillStyle = color; ctx.fillRect(Math.max(0, left), top, Math.max(0, Math.min(w, right) - Math.max(0, left)), bottom - top)
         }
-        if (l.consolidation && r.consolidation) { const c = r.consolidation; zone(c.start, c.end, c.low, c.high, '#a697de22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Консолідація ${c.score} · ${c.bars} св.`, xx, yy - 5, '#b6a8ec') }
-        if (l.compression && r.compression && r.compression.score >= 60) { const c = r.compression; zone(c.start, c.end, c.low, c.high, '#e7a96d22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Підтиснення ${c.direction} · ${c.score}`, xx, yy - 5, '#e7a96d') }
-        const levels = focusRow ? [focusRow.level, ...r.levels.filter((z) => z.id !== focusRow.level.id)] : r.levels
+        if (!focusedOnly && l.consolidation && r?.consolidation) { const c = r.consolidation; zone(c.start, c.end, c.low, c.high, '#a697de22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Консолідація ${c.score} · ${c.bars} св.`, xx, yy - 5, '#b6a8ec') }
+        const compression = focusedOnly ? focusRow?.structure : r?.compression
+        if (l.compression && compression && compression.score >= 60) {
+          zone(compression.start, compression.end, compression.low, compression.high, '#e7a96d22')
+        }
+        const levels = focusedOnly ? focusRow && !focusRow.level.projection ? [focusRow.level] : [] : r?.levels ?? []
         if (l.horizontal) for (const z of levels.filter((z) => (z.score >= l.minScore || `${symbol}:${z.id}` === focus) && z.status !== 'INVALIDATED').sort((a, b) => Number(`${symbol}:${b.id}` === focus) - Number(`${symbol}:${a.id}` === focus)).slice(0, l.maxLevels)) {
           const xx = x(z.anchorTime), yy = y(z.price), upper = y(z.high), lower = y(z.low)
           if (xx === null || yy === null || upper === null || lower === null || xx > w) continue
-          const setup = r.setups.find((s) => s.level.id === z.id)
+          const setup = focusRow ?? r?.setups.find((s) => s.level.id === z.id)
           const broken = z.breakTime !== null, color = broken ? '#858c88' : setup && ['READY', 'COMPRESSION'].includes(setup.status) ? '#e7a96d' : z.kind === 'high' ? '#e46e76' : '#66c49b'
           const left = Math.max(0, xx), focused = `${symbol}:${z.id}` === focus
           ctx.fillStyle = color + '12'; ctx.fillRect(left, upper, w - left, lower - upper)
@@ -102,7 +107,21 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
           }
           label(`${z.kind === 'high' ? 'Опір' : 'Підтримка'} ${formatPrice(z.price)} · ${z.touches} дот. · ${z.score}${z.roleReversed ? ' · ретест / зміна ролі' : ''}`, left + 6, yy - 4, color)
         }
-        if (l.trends) for (const t of r.trends) {
+        if (focusedOnly && l.trends && focusRow?.level.projection) {
+          const level = focusRow.level
+          const until = level.projection!.until
+          const left = x(level.anchorTime), right = x(until)
+          const color = focusRow.direction === 'LONG' ? '#e46e76' : '#66c49b'
+          for (const dir of ['LONG', 'SHORT'] as const) {
+            const first = y(edgeAt(level, dir, level.anchorTime)), last = y(edgeAt(level, dir, until))
+            if (left !== null && right !== null && first !== null && last !== null) line(left, first, right, last, color, 2, true)
+          }
+          for (const time of level.touchTimes ?? []) {
+            const px = x(time), py = y(edgeAt(level, focusRow.direction, time))
+            if (px !== null && py !== null) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI); ctx.fill() }
+          }
+        }
+        if (!focusedOnly && l.trends) for (const t of r?.trends ?? []) {
           const xx = x(t.from), yy = y(t.startPrice), lastX = x(t.to), lastY = y(t.endPrice)
           if (xx === null || yy === null || lastX === null || lastY === null || lastX === xx) continue
           const spacing = (lastX - xx) / Math.max(1, (t.to - t.from) / frameSeconds(frame))
@@ -111,7 +130,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
           const color = t.kind === 'high' ? '#e46e76' : '#66c49b'
           line(xx, yy, end, projected, color, 2, true); label(`${t.touches} дот. · ${t.score}`, lastX - 80, lastY - 7, color)
         }
-        const selected = focusRow ?? r.setups.find((setup) => setup.id === focus)
+        const selected = focusRow ?? r?.setups.find((setup) => setup.id === focus)
         if (selected?.scenario) {
           const { invalidation, target } = selected.scenario
           for (const [price, color, title] of [[invalidation, '#e46e76', 'Invalidation'], [target, '#66c49b', 'Next level']] as const) {
@@ -125,7 +144,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
             }
           }
         }
-        if (l.signals) for (const s of r.setups.filter((s) => ['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(s.status)).slice(0, 3)) {
+        if (l.signals) for (const s of (focusedOnly ? focusRow ? [focusRow] : [] : r?.setups ?? []).filter((s) => ['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(s.status)).slice(0, 3)) {
           const xx = x(s.signalTime), yy = y(s.level.price)
           if (xx !== null && yy !== null) label(`${s.direction === 'LONG' ? '▲' : '▼'} ${s.status}`, xx, yy + (s.direction === 'LONG' ? -20 : 25), '#e7a96d')
         }
@@ -133,7 +152,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup }: { 
       animation = requestAnimationFrame(render)
     }
     render(); return () => cancelAnimationFrame(animation)
-  }, [api, symbol, frame])
+  }, [api, symbol, frame, focusedOnly])
   const focused: Setup | undefined = focusSetup ?? report?.setups.find((s) => s.id === focusId) ?? report?.setups[0]
   return <>
     <canvas ref={canvas} className="technical-canvas" aria-hidden="true" />

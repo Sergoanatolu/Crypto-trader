@@ -1,6 +1,7 @@
-import { parseKline } from './analysis/runtime'
-import type { Bar } from './levels'
-import { dayStart, findLevels } from './levels'
+import { parseKline } from './analysis/runtime.ts'
+import { frameSeconds } from './analysis/config.ts'
+import type { Bar } from './levels.ts'
+import { dayStart, findLevels } from './levels.ts'
 
 export async function fetchHuntLevels(symbol: string, signal: AbortSignal, loader = fetchBars) {
   const cutoff = dayStart()
@@ -29,4 +30,35 @@ export async function fetchBars(symbol: string, frame: string, signal: AbortSign
   const rows: unknown = await response.json()
   if (!Array.isArray(rows)) throw new Error('Invalid candles')
   return rows.map(parseKline)
+}
+
+export async function fetchHistoricalContext(symbol: string, frame: string, bars: Bar[], contexts: string[], warmup: number, signal: AbortSignal) {
+  const series: { frame: string; bars: Bar[] }[] = []
+  const unavailable: string[] = []
+  if (!bars.length) return { series, unavailable }
+  const end = (bars.at(-1)!.time + frameSeconds(frame)) * 1000 - 1
+  for (const higher of contexts) {
+    if (frameSeconds(higher) <= frameSeconds(frame)) continue
+    const start = bars[0].time - frameSeconds(higher) * warmup
+    let cursor = end
+    try {
+      const history: Bar[][] = []
+      while (cursor / 1000 >= start) {
+        const limit = Math.min(1000, Math.ceil((cursor / 1000 - start) / frameSeconds(higher)) + 1)
+        const batch = await fetchBars(symbol, higher, signal, cursor, limit)
+        if (!batch.length || batch[0].time * 1000 > cursor) break
+        history.unshift(batch)
+        cursor = batch[0].time * 1000 - 1
+        if (batch.length < limit) break
+      }
+      const candles = history.flat()
+      if (candles.length) series.push({ frame: higher, bars: candles })
+      else unavailable.push(higher)
+    } catch (error) {
+      signal.throwIfAborted()
+      unavailable.push(higher)
+      if (error instanceof MarketRateLimitError) break
+    }
+  }
+  return { series, unavailable }
 }

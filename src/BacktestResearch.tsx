@@ -17,6 +17,7 @@ export function BacktestResearch({ report }: { report: ReturnType<typeof validat
     <p>Базове правило використовує закриття за максимумом або мінімумом попередніх 20 свічок. Recall зіставляє успішні події цього правила й сканера в межах 3 свічок та 1 ATR.</p>
     <p>Дослідницькі ваги {report.calibration.model} · поріг {report.threshold} · навчальна вибірка {report.calibration.n}. Невизначеність показано інтервалом Вілсона.</p>
     <p>Ранні сетапи з повним горизонтом {report.early.readyCount} · пробили рівень {report.early.brokeInHorizon} · середнє випередження {report.early.meanLeadMinutes?.toFixed(1) ?? 'N/A'} хв</p>
+    <p>Успішні пробої базового правила без попереднього READY на окремому тесті {report.early.missedTestEvents ?? 'N/A'}/{report.early.referenceTestEvents ?? 'N/A'}</p>
     <table className="research-table"><thead><tr>
       <th>Період / група</th><th>n</th><th>Precision · 95%</th><th>Recall</th><th>Базове правило</th><th>Неоднозначні</th>
     </tr></thead><tbody>{partitions.map(([label, row]) => <tr key={label}>
