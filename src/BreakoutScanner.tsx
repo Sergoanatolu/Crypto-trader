@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { dataCurrent, decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
+import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
 import { scanFrames } from './analysis/config'
 import { appendRecords, readRecords, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import { decodeRadar, isWarning, radarDefaults } from './analysis/preBreakout'
 import { summarizeRadar } from './analysis/radarJournal'
+import type { RadarReason, summarizeDecisions } from './analysis/radarDiagnostics'
 import type { SignalOutcome } from './analysis/outcomes'
 import { topSetups } from './analysis/runtime'
 import { decodeScannerSettings } from './analysis/scannerSettings'
@@ -22,6 +23,7 @@ type Progress = {
   streamConnected: number; streamTotal: number; watchCount: number; hotCount: number
   at: number; staleModels: number
   radarTiming?: { transport: (number | null)[]; processing: (number | null)[]; count: number; skew: number }
+  radarDiagnostics?: ReturnType<typeof summarizeDecisions>
 }
 type Result = {
   type: 'result'; symbol: string; frame: string; rows: ScanRow[]; alerts: ScanRow[]
@@ -53,6 +55,17 @@ const statusLabels: Partial<Record<Status, string>> = {
   WATCHING: 'Спостереження', APPROACHING: 'Наближення', PRE_BREAKOUT: 'Підготовка', IMMINENT: 'Впритул до межі',
   LATE: 'Запізно', BREAKOUT: 'Перетин межі', CONFIRMED: 'Підтверджений пробій', RETEST: 'Ретест', FALSE_BREAKOUT: 'Хибний пробій',
 }
+const rejectionLabels: Record<RadarReason, string> = {
+  'no-quote': 'Ще немає живої ціни', 'stale-model': 'Застаріла модель рівня', 'stale-quote': 'Застаріла ціна',
+  'invalid-level': 'Невалідний рівень', 'stream-gap': 'Відновлення потоку', 'projection-expired': 'Строк похилої межі минув',
+  'already-crossed': 'Межу вже перетнуто', 'prior-impulse': 'Імпульс до активації рівня', 'wrong-side': 'Ціна з боку пробою',
+  'out-of-range': 'Занадто далеко від межі', turnover: 'Недостатній або невідомий добовий обсяг', touches: 'Мало незалежних дотиків',
+  'level-quality': 'Недостатня якість рівня', 'quality-coverage': 'Недостатньо даних про структуру', geometry: 'Нечітка похила межа', 'pullbacks-missing': 'Замало виміряних відкатів',
+  pullbacks: 'Відкати не скорочуються', 'no-structure': 'Слабке підтиснення або діапазон', 'volatility-missing': 'Немає даних про волатильність',
+  'expanding-volatility': 'Волатильність не стискається', 'not-approaching': 'Ціна не наближається', impulse: 'Різкий рух без підтиснення',
+  'limited-space': 'Мало простору до перешкоди', 'wide-spread': 'Завеликий спред', liquidity: 'Недостатня або недоступна глибина',
+  readiness: 'Бал готовності нижчий за поріг',
+}
 const radarFactorLabels: Record<string, string> = {
   level: 'Якість рівня', compression: 'Підтиснення / діапазон', proximity: 'Близькість', approach: 'Динаміка наближення',
   contraction: 'Стиснення волатильності', flow: 'Обсяг / потік', freeSpace: 'Вільний простір',
@@ -61,7 +74,7 @@ const labels = {
   minVolume: 'Обсяг за 24 год, USDT', minTouches: 'Незалежні дотики',
   levelScore: 'Якість рівня', compression: 'Підтиснення для горизонтальних і похилих',
   rangeScore: 'Якість діапазону', readiness: 'Готовність', rvol: 'RVOL підтвердження', freeSpace: 'Вільний простір, %',
-  falseBars: 'Вікно хибного пробою, свічок', activeBars: 'Строк пробою, свічок',
+  falseBars: 'Вікно хибного пробою, свічок', activeBars: 'Супровід пробою, свічок',
   minTrendGeometry: 'Мін. точність похилої межі', minNearQuality: 'Якість рівня для моніторингу',
   confirmations: 'Закриття для підтвердження', bufferATR: 'Буфер підтвердження, ATR',
 }
@@ -202,9 +215,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       const browserPrice = market?.exchangeAt && market.exchangeAt > (item.radar?.exchangeEventAt ?? item.updatedAt * 1000)
         && now - market.exchangeAt <= radarPolicy.ttlMs ? market.price : undefined
       if (item.radar && browserPrice && isWarning(item.status)) {
-        const edge = edgeAt(item.level, item.direction, market!.exchangeAt! / 1000)
-        const distance = item.direction === 'LONG' ? edge - browserPrice : browserPrice - edge
-        if (distance <= (item.level.high - item.level.low) / 2) continue
+        if (!beforeBoundaryCenter(item, browserPrice, market!.exchangeAt! / 1000)) continue
       }
       const row = !item.radar && browserPrice ? { ...item, livePrice: browserPrice,
         level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
@@ -218,8 +229,9 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     return result
   }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running])
   const rows = groups[mode]
-  const noticeVisible = notice && (!isWarning(notice.status) || running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
-    row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil))
+  const noticeVisible = notice && (isWarning(notice.status) ? running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
+    row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil)
+    : notice.status === 'FALSE_BREAKOUT' ? now - (notice.observedAt ?? 0) < 60000 : breakoutCurrent(notice, now))
   const updatedSelection = selected && entries[`${selected.symbol}:${selected.frame}`]?.find((row) => row.id === selected.id)
   const focused = mode === 'READY' ? groups.READY.find((row) => row.id === selected?.id) : updatedSelection
   useEffect(() => {
@@ -275,6 +287,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       <span className="hunter-feed">{connection} · {progress?.coveredPairs ?? 0}/{markets.length} пар</span>
     </header>
     <div className="scanner-progress" role="status" data-processing-lag={progress?.processingLagMs}
+      data-radar-filters={progress?.radarDiagnostics && JSON.stringify(progress.radarDiagnostics)}
       data-lag-p50={progress?.lagP50} data-lag-p95={progress?.lagP95} data-queue={progress?.queue}
       data-closed-updates={progress?.closedUpdates} data-context-ready={progress?.contextReady}
       data-watch-count={progress?.watchCount} data-hot-count={progress?.hotCount}
@@ -329,6 +342,15 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         {alertStages.map((stage) => <label key={stage}><input type="checkbox" checked={alertPolicy.stages.includes(stage)}
           onChange={(e) => setAlertPolicy({ ...alertPolicy, stages: e.target.checked ? [...alertPolicy.stages, stage] : alertPolicy.stages.filter((value) => value !== stage) })} />{statusLabels[stage] ?? stage}</label>)}
       </details>
+      <details><summary>Чому радар відхиляє ситуації</summary>
+        {progress?.radarDiagnostics ? <>
+          <p>Епізодів {progress.radarDiagnostics.total} · у ранньому вікні {progress.radarDiagnostics.near} · пройшли {progress.radarDiagnostics.passed}</p>
+          <table className="radar-filter-counts"><thead><tr><th>Причина</th><th>Усі</th><th>У ранньому вікні</th><th>Єдина причина у вікні</th></tr></thead>
+            <tbody>{[...progress.radarDiagnostics.reasons].sort((a, b) => b.near - a.near || b.all - a.all).map((item) =>
+              <tr key={item.reason}><td>{rejectionLabels[item.reason]}</td><td>{item.all}</td><td>{item.near}</td><td>{item.only}</td></tr>)}</tbody></table>
+          <p>Підрахунок за останнім рішенням для кожного рівня. Один рівень може не пройти кілька фільтрів.</p>
+        </> : <p>Дані з’являться після запуску сканування.</p>}
+      </details>
       <details><summary>Час обробки радара</summary>
         <p>Пари з перевіреними свічками {progress?.coveredPairs ?? 0}/{markets.length} · активні рівні на {progress?.watchCount ?? 0} парах · швидкі потоки {progress?.hotCount ?? 0}</p>
         <p>WebSocket {progress?.streamConnected ?? 0}/{progress?.streamTotal ?? 0} · у черзі {progress?.queue ?? 0} · застарілі або на відновленні {progress?.staleModels ?? 0}/{progress?.total ?? 0} · оновлення {progress ? new Date(progress.at).toLocaleTimeString('uk-UA') : '—'}</p>
@@ -374,7 +396,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
               <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row)?.toFixed(1) ?? '—'}/100</span>
-              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : row.signalTime * 1000, now)}
+              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row) ?? row.signalTime * 1000, now)}
                 {isWarning(row.status) && row.radar?.orderFlow?.supports && ' · Потік підтримує підхід'}
               </small>
             </button>)}

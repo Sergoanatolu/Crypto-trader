@@ -6,9 +6,10 @@ import type { Bar } from '../levels.ts'
 import type { Report, ScanMarket, ScanRow } from './types.ts'
 import { SignalLedger, configHash, type RadarRecord, type SignalEvent, type SignalSnapshot } from './journal.ts'
 import { measureOutcome, type SignalOutcome } from './outcomes.ts'
-import { applyHunter, dataCurrent, edgeAt, grade, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
+import { applyHunter, breakoutCurrent, breakoutEventAt, dataCurrent, edgeAt, grade, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { HotStreams, type PriceEvent } from './hotStreams.ts'
 import { boundaryDistance, closedRadarStatus, crossedInBars, crossedInWick, episodeId, isWarning, lateEntry, monitorCadence, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
+import { summarizeDecisions, type RadarDecision, type RadarReason } from './radarDiagnostics.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
@@ -86,9 +87,22 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const checkedQuotes = new Map<string, number>()
   const formingWicks = new Map<string, PriceEvent>()
   const gapGuard = new Set<string>()
+  const decisions = new Map<string, Map<string, RadarDecision>>()
+  const decisionRows = (key: string) => {
+    const rows = decisions.get(key) ?? new Map<string, RadarDecision>()
+    decisions.set(key, rows)
+    return rows
+  }
+  const reject = (key: string, row: ScanRow, at: number, reason: RadarReason) => {
+    const id = episodeId(row), rows = decisionRows(key)
+    rows.set(id, { id, at, inWindow: rows.get(id)?.inWindow ?? false, reasons: [reason], modelUntil: row.freshUntil })
+  }
+  let diagnosticsAt = 0
+  let diagnostics = summarizeDecisions([])
   const timing: { transport: number; processing: number }[] = []
   const emitAlerts = (rows: ScanRow[], now: number) => rows.filter((row) => {
     if (!['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT'].includes(row.status)) return false
+    if (['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(row.status) && !breakoutCurrent(row, now)) return false
     const key = `${row.id}:${row.status}:${row.confirmed}`
     if (now - (transitions.get(key) ?? 0) < runtimeConfig.alertCooldownMs) return false
     transitions.set(key, now)
@@ -115,8 +129,15 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   }
   const receivePrice = (event: PriceEvent, onlyKey?: string) => {
     const now = Date.now()
-    if (signal.aborted || event.at < now - radarPolicy.ttlMs || event.at > now + 5000) return
+    if (signal.aborted) return
     const active = watchlist.get(event.symbol)
+    if (event.at < now - radarPolicy.ttlMs || event.at > now + 5000) {
+      if (active && now - (latestPrice.get(event.symbol)?.at ?? 0) > radarPolicy.ttlMs) {
+        for (const [key, rows] of active) for (const row of rows) reject(key, row, now, 'stale-quote')
+      }
+      return
+    }
+    if (!active?.size && event.at > (latestPrice.get(event.symbol)?.at ?? 0)) latestPrice.set(event.symbol, event)
     if (!active?.size) return
     const previous = latestPrice.get(event.symbol)
     const orderedTrade = previous?.source === 'trade' && event.source === 'trade' && event.at === previous.at
@@ -142,7 +163,8 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       const warnings: ScanRow[] = [], journal: RadarRecord[] = []
       let changed = false
       for (const candidate of candidates) {
-        if (!dataCurrent(candidate, now) || failedLive.has(candidate.id)) continue
+        if (!dataCurrent(candidate, now)) { reject(key, candidate, now, 'stale-model'); continue }
+        if (failedLive.has(candidate.id)) { reject(key, candidate, now, 'already-crossed'); continue }
         const d = boundaryDistance(candidate, event.price, event.at)
         if (outOfOrder && !crossedInWick(candidate, event, d.edge)) continue
         const old = radar.get(candidate.id)?.radar
@@ -159,8 +181,14 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const model: ScanRow = { ...candidate, ...contextual, quoteVolume: market?.quoteVolume ?? candidate.quoteVolume }
         const prior = !seeding && previous && (previous.at < event.at || orderedTrade) && event.at - previous.at <= radarPolicy.ttlMs ? previous : undefined
         const result = monitor.observe(model, event, prior, now, policy, radarPolicy, !seeding && !gapGuard.has(key), trend)
-        if (!result) continue
+        if (!result) {
+          if (event.at / 1000 > (candidate.level.projection?.until ?? Infinity)) reject(key, candidate, now, 'projection-expired')
+          else if (!Number.isFinite(d.distanceATR)) reject(key, candidate, now, 'invalid-level')
+          continue
+        }
         const { observation, crossing, visible, first } = result
+        decisionRows(key).set(id, { id, at: now, reasons: observation.rejected, inWindow: Boolean(observation.inWindow),
+          quoteUntil: observation.validUntil, modelUntil: candidate.freshUntil })
         const status = observation.stage === 'CROSSED' ? 'BREAKOUT' : observation.stage
         const row: ScanRow = { ...model, status, radar: observation, livePrice: event.price, dataQuality: 'live',
           setupScore: observation.score, readinessFactors: observation.factors, rejected: observation.rejected,
@@ -226,6 +254,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
     radarRows.delete(key)
     formingWicks.delete(key)
     gapGuard.add(key)
+    for (const row of watchlist.get(lookup.get(key)?.market.symbol ?? '')?.get(key) ?? []) reject(key, row, Date.now(), 'stream-gap')
     const job = lookup.get(key)
     const rows = previousRows.get(key)
     if (job && rows?.length) {
@@ -341,13 +370,17 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const previous = signalAges.get(enriched.id)
         const transition = previous?.status !== status
         const eventAt = enriched.eventAt ?? enriched.updatedAt
-        const row: ScanRow = { ...enriched, status,
+        const row: ScanRow = { ...enriched, status, firstCrossAt: monitor.crossingAt(enriched),
           confirmationScore: status === 'LATE' ? undefined : enriched.confirmationScore,
           confirmationFactors: status === 'LATE' ? undefined : enriched.confirmationFactors,
           hunterPolicy: policy, tickSize: market.tickSize, takerImbalance: report.takerImbalance,
           quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt,
           firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
           signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
+        if (['BREAKOUT', 'CONFIRMED', 'RETEST', 'LATE'].includes(status)) {
+          const actual = breakoutEventAt(row)
+          if (actual !== undefined) row.signalTime = actual / 1000
+        }
         if (transition) signalAges.set(row.id, { status, first: row.firstDetectedAt!, time: row.signalTime })
         rows.push(row)
       }
@@ -366,13 +399,18 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         }
         monitor.cross(id, crossing.through, crossing.from, freshUntil + 86400000)
       }
+      const observed = decisionRows(key)
+      const existingIds = new Set(rows.map(episodeId))
+      for (const id of observed.keys()) if (!existingIds.has(id)) observed.delete(id)
       const candidates = rows.filter((row) => {
-        if (!current || row.levelScore < policy.minNearQuality) return false
+        if (!current) { reject(key, row, now, 'stale-model'); return false }
+        if (row.levelScore < policy.minNearQuality) { reject(key, row, now, 'level-quality'); return false }
         if (!isPreBreakout(row)) {
           if (row.level.breakTime !== null && !monitor.hasCrossed(row)) {
             const crossing = crossedInBars(row, bars.slice(Math.max(0, Math.floor((row.level.createdAt - bars[0].time) / step))), step)
             if (crossing) historicalCross(row, crossing)
           }
+          reject(key, row, now, row.level.breakTime !== null ? 'already-crossed' : 'invalid-level')
           return false
         }
         if (monitor.requiresHistory(row)) {
@@ -380,14 +418,21 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           const from = retained ? Math.floor(retained.exchangeEventAt / 1000 / step) * step : row.level.createdAt
           const start = Math.max(0, Math.floor((from - bars[0].time) / step))
           const anchor = Math.max(0, Math.floor((row.level.anchorTime - bars[0].time) / step))
-          const crossed = (!retained && priorImpulse(row, bars.slice(anchor), step)) || crossedInBars(row, bars.slice(start), step)
+          const impulse = !retained && priorImpulse(row, bars.slice(anchor), step)
+          const crossed = impulse || crossedInBars(row, bars.slice(start), step)
           if (crossed) historicalCross(row, crossed)
+          if (impulse) { reject(key, row, now, 'prior-impulse'); return false }
           const wick = formingWicks.get(key)
           if (wick && wick.at >= row.updatedAt * 1000 && crossedInWick(row, wick, edgeAt(row.level, row.direction, wick.at / 1000))) {
             historicalCross(row, { through: wick.at, from: wick.wick?.time })
           }
         }
-        return !monitor.hasCrossed(row)
+        if (monitor.hasCrossed(row)) {
+          if (!observed.get(episodeId(row))?.reasons.includes('prior-impulse')) reject(key, row, now, 'already-crossed')
+          return false
+        }
+        if (!observed.has(episodeId(row))) reject(key, row, now, 'no-quote')
+        return true
       })
       radarRows.delete(key)
       if (candidates.length) watch.set(key, candidates)
@@ -448,6 +493,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
     const processing = timing.map((sample) => sample.processing).sort((a, b) => a - b)
     const percentiles = (values: number[]) => [0.5, 0.95, 0.99].map((p) => values[Math.floor(values.length * p)] ?? null)
     const ready = new Set<string>()
+    if (force || at - diagnosticsAt >= 1500) {
+      diagnostics = summarizeDecisions([...decisions.values()].flatMap((rows) => [...rows.values()]), at)
+      diagnosticsAt = at
+    }
     let staleModels = repair.size
     for (const [key, until] of coverage) {
       if (until >= at) ready.add(lookup.get(key)!.market.symbol)
@@ -458,7 +507,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       coveredPairs: ready.size, staleModels, totalPairs: markets.length, streamConnected: connection.connected,
       streamTotal: connection.total, cacheEntries: cache.size, processingLagMs, activeHTTP, bootstrapMs, closedUpdates, contextReady, watchCount: watchlist.size, hotCount: hotSymbols.size, hotLagP95: live[Math.floor(live.length * 0.95)],
       lagP50: sorted[Math.floor(sorted.length * 0.5)], lagP95: sorted[Math.floor(sorted.length * 0.95)], queue: dirty.size,
-      radarTiming: { transport: percentiles(transport), processing: percentiles(processing), count: timing.length,
+      radarDiagnostics: diagnostics, radarTiming: { transport: percentiles(transport), processing: percentiles(processing), count: timing.length,
         skew: transport.filter((ms) => ms < 0).length } })
   }
   const drain = setInterval(() => {

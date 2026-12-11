@@ -25,6 +25,6 @@ export type ScanRow = Setup & {
   sniperPolicy?: import('./radar.ts').SniperSettings; sniperRejection?: string | null
   dataQuality?: 'closed' | 'live' | 'repairing'; rejected?: string[]; hunterPolicy?: import('./hunter.ts').HunterPolicy;
   priceSource?: import('./hotStreams.ts').PriceEvent['source'];
-  radar?: import('./preBreakout.ts').RadarObservation; tickSize?: number; takerImbalance?: number;
+  radar?: import('./preBreakout.ts').RadarObservation; tickSize?: number; takerImbalance?: number; firstCrossAt?: number;
 }
 export type AnalysisInput = { symbol: string; frame: string; bars: Bar[]; now?: number; higherBars?: Bar[]; higherFrame?: string; benchmarkBars?: Bar[]; quoteVolume?: number; hunterPolicy?: import("./hunter.ts").HunterPolicy; higherSeries?: { frame: string; bars: Bar[] }[]; tickSize?: number; earlyTracking?: boolean; tickBuffer?: number }

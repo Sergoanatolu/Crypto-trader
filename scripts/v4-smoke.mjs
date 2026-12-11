@@ -1,7 +1,7 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
-const version = process.argv.includes('--v5') ? 'v5' : 'v4'
+const version = process.argv.includes('--deep') ? 'radar-deep' : process.argv.includes('--v5') ? 'v5' : 'v4'
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'chrome' : undefined, headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
 const evidence = { javascriptErrors: [] }
@@ -19,8 +19,17 @@ try {
   evidence.firstCoveredMs = Date.now() - start
   await expect(page.locator('.scanner-progress')).toContainText(`${count}/${count}`, { timeout: 180000 })
   evidence.baseCycleMs = Date.now() - start
+  if (version === 'radar-deep') {
+    const state = page.locator('.scanner-progress')
+    await expect.poll(async () => {
+      const counts = JSON.parse(await state.getAttribute('data-radar-filters') ?? '{}')
+      return counts.total ?? 0
+    }).toBeGreaterThan(0)
+    evidence.radarFilters = JSON.parse(await state.getAttribute('data-radar-filters'))
+  }
   evidence.status = await page.locator('.scanner-progress').innerText()
   evidence.diagnostics = await page.locator('.scanner-progress').evaluate((node) => ({ ...node.dataset }))
+  delete evidence.diagnostics.radarFilters
   evidence.modes = await page.locator('.hunter-modes').innerText()
   console.log(JSON.stringify({ pairs: count, baseCycleMs: evidence.baseCycleMs, diagnostics: evidence.diagnostics }))
   await page.getByRole('button', { name: /^Біля рівня/ }).click()

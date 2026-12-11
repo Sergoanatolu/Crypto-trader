@@ -13,7 +13,8 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
   let status: Zone['status'] = 'APPROACHING'
   let departed = false, confirmation: Zone['confirmation']
   let samples = 0, preserved = 0, penetrationATR = 0, retestAt: number | undefined
-  for (let i = Math.max(1, bars.length - cfg.model.lifecycle.activeBars); i < bars.length; i++) {
+  const firstAvailable = Math.max(1, Math.ceil((zone.createdAt - bars[0].time) / step))
+  for (let i = firstAvailable; i < bars.length; i++) {
     const bar = bars[i], at = bar.time + step, previous = bars[i - 1]
     if (bar.time < zone.createdAt || at > (zone.projection?.until ?? Infinity)) continue
     const edge = edgeAt(zone, direction, at), distance = sign * (bar.close - edge)

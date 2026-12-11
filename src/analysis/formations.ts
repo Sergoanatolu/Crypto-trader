@@ -102,6 +102,27 @@ export function compressionContext(bars: Bar[], atr: number[], pivots: Pivot[], 
     opposite: { high: recentPivots.filter((p) => p.kind === 'low').slice(-4), low: recentPivots.filter((p) => p.kind === 'high').slice(-4) } }
 }
 
+export function completedPullbacks(level: Zone, recent: readonly Bar[], atr: number) {
+  if (!(atr > 0) || !recent.length) return []
+  const direction = level.originalKind === 'high' ? 'LONG' : 'SHORT'
+  const sign = direction === 'LONG' ? 1 : -1
+  const contacts = [...new Set(level.touchTimes ?? [])].filter((at) => at >= recent[0].time && at <= recent.at(-1)!.time)
+    .sort((a, b) => a - b)
+  const reactions: number[] = []
+  let i = 0, depth = 0
+  for (const bar of recent) {
+    while (i + 1 < contacts.length && bar.time >= contacts[i + 1]) {
+      if (depth > 0) reactions.push(depth / atr)
+      i++; depth = 0
+    }
+    if (i + 1 >= contacts.length) break
+    if (bar.time <= contacts[i]) continue
+    const extreme = direction === 'LONG' ? bar.low : bar.high
+    depth = Math.max(depth, sign * (edgeAt(level, direction, bar.time) - extreme))
+  }
+  return reactions
+}
+
 export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], level: Zone, cfg: AnalysisConfig = defaults,
   context = compressionContext(bars, atr, pivots, cfg)): Compression | null {
   if (!context || level.breakTime !== null) return null
@@ -146,17 +167,15 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   const direction = sign > 0 ? 'LONG' : 'SHORT'
   // Use the same scale for all pullbacks so shrinking ATR is not counted as
   // evidence about the size of each reaction.
-  const contacts = (level.touchTimes ?? []).filter((time) => time >= recent[0].time)
-  const pullbacks = contacts.flatMap((time, i) => {
-    const limit = contacts[i + 1] ?? Infinity
-    const distances = opposite.filter((pivot) => pivot.time > time && pivot.time < limit)
-      .map((pivot) => sign * (edgeAt(level, direction, pivot.time) - pivot.price) / a)
-      .filter((distance) => distance > 0)
-    return distances.length ? [Math.max(...distances)] : []
-  })
-  const recentStart = recent.at(-6)!
-  const recentEnd = recent.at(-1)!
-  const drift = sign * (recentEnd.close - recentStart.close - (edgeAt(level, direction, recentEnd.time) - edgeAt(level, direction, recentStart.time))) / a
+  const pullbacks = completedPullbacks(level, recent, a)
+  const lastContact = level.touchTimes?.at(-1)
+  if (lastContact !== undefined && lastContact >= recent[0].time) {
+    const settled = opposite.filter((pivot) => pivot.time > lastContact && pivot.confirmedAt <= end)
+      .reduce((depth, pivot) => Math.max(depth, sign * (edgeAt(level, direction, pivot.time) - pivot.price)), 0)
+    if (settled >= a * cfg.touchDepartureATR) pullbacks.push(settled / a)
+  }
+  const signedCloses = recent.slice(-6).map((bar) => sign * (bar.close - edgeAt(level, direction, bar.time)) / a)
+  const drift = median(signedCloses.slice(-3)) - median(signedCloses.slice(0, 3))
   return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
     evidence: { pullbacks, rangeRatio, approachATR: drift } }
 }

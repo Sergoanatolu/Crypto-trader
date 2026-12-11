@@ -19,3 +19,13 @@ export function withLevelQuality(zone: Zone, cfg: AnalysisConfig, values: Qualit
     score: Math.round(qualityFactors.reduce((sum, f) => sum + f.contribution, 0)),
   }
 }
+
+export function structuralLevelQuality(zone: Zone) {
+  const structure = zone.qualityFactors?.filter(({ name }) => name !== 'higherFrame' && name !== 'stability')
+  const weight = structure?.reduce((sum, factor) => sum + factor.weight, 0) ?? 0
+  if (!structure || weight <= 0) return { score: zone.score, coverage: null }
+  return {
+    score: 100 * structure.reduce((sum, factor) => sum + factor.contribution, 0) / weight,
+    coverage: 100 * structure.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0) / weight,
+  }
+}

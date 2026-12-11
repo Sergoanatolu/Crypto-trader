@@ -4,9 +4,10 @@ import { analyzeMarket } from './engine.ts'
 import { applyHunter, edgeAt, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
 import type { AnalysisInput, ScanRow } from './types.ts'
+import { betterDecision, summarizeDecisions, type RadarDecision } from './radarDiagnostics.ts'
 
 export const horizons = [1, 3, 5, 10, 15, 30]
-type Warning = { id: string; at: number; score: number; stage: string; direction: string; boundary: string }
+type Warning = { id: string; at: number; score: number; stage: string; direction: string; boundary: string; price: number; level: number }
 type Reference = { id: string; direction: string; boundary: string; from: number; through: number; bar: number; row: ScanRow }
 type Half = { from: number; through: number }
 const minute = 60000
@@ -48,6 +49,11 @@ function measurements(warnings: Warning[], references: Reference[], minutes: Bar
   const intervals = [['0–1', 0, 1], ['1–5', 1, 5], ['5–10', 5, 10], ['10+', 10, Infinity]] as const
   return {
     warnings: signals.length, references: events.length, late: lead.filter((l) => l.maximum <= 0).length,
+    signals: signals.map((warning) => {
+      const cross = byId.get(warning.id)
+      return { ...warning, firstCross: cross ? { from: cross.from, through: cross.through } : null,
+        leadMinutes: pair(warning) }
+    }),
     certainLead1to10: inTime.length, possibleLead1to10: lead.filter((l) => l.minimum <= 10 && l.maximum >= 1 && l.maximum > 0).length,
     leadMinutes: { minLower: quantile(lead.map((item) => item.minimum), 0), medianLower: quantile(lead.map((item) => item.minimum), 0.5),
       medianUpper: quantile(lead.map((item) => item.maximum), 0.5), p95Upper: quantile(lead.map((item) => item.maximum), 0.95),
@@ -95,14 +101,21 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
   const step = frameSeconds(input.frame), config = applyHunter(cfg, hunter)
   const references = new Map<string, Reference>(), excluded = new Set<string>()
   const monitors = policies.map(() => new PreBreakoutMonitor())
+  const diagnostics = policies.map(() => [new Map<string, RadarDecision>(), new Map<string, RadarDecision>()])
+  const recentDecisions = new Map<string, RadarDecision[]>()
+  const leadingDecisions = new Map<string, RadarDecision>()
   const warningSets = [new Map<string, Warning>(), ...policies.map(() => new Map<string, Warning>())]
-  const record = (version: number, row: ScanRow, at: number, score: number, stage: string) => {
+  const record = (version: number, row: ScanRow, at: number, score: number, stage: string, price = row.price) => {
     const id = episodeId(row)
     if (!warningSets[version].has(id)) warningSets[version].set(id,
-      { id, at, score, stage, direction: row.direction, boundary: row.boundaryType ?? 'horizontal' })
+      { id, at, score, stage, direction: row.direction, boundary: row.boundaryType ?? 'horizontal', price,
+        level: edgeAt(row.level, row.direction, at / 1000) })
   }
   const beforeActivation = new Set<string>()
   let base = 0, candidates: ScanRow[] = [], knownFrom = 0
+  const through = (minutes.at(-1)!.time + 60) * 1000
+  const firstEligible = (input.bars[Math.ceil(86400 / step)]?.time ?? 0) * 1000
+  const splitAt = () => Math.ceil((Math.max(knownFrom, firstEligible) + (through - Math.max(knownFrom, firstEligible)) * 0.6) / minute) * minute
   let previous: { symbol: string; source: 'replay'; at: number; price: number } | undefined
   for (const [index, bar] of minutes.entries()) {
     const openAt = bar.time * 1000, at = openAt + minute
@@ -129,6 +142,9 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         if (!beforeActivation.has(id) && priorImpulse(row, closed, step)) beforeActivation.add(id)
         return true
       })
+      for (const [id, history] of recentDecisions) {
+        if ((history.at(-1)?.at ?? 0) < openAt - 10 * minute) recentDecisions.delete(id)
+      }
       knownFrom ||= cutoff
     }
     const event = { symbol: input.symbol, source: 'replay' as const, at, price: bar.close,
@@ -140,26 +156,50 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
       if (crossing) {
         references.set(id, { id, row, direction: row.direction, boundary: row.boundaryType ?? 'horizontal',
           from: crossing.from, through: crossing.through, bar: index })
+        for (const decision of recentDecisions.get(id) ?? []) {
+          if (decision.at <= crossing.from - minute && decision.at >= crossing.through - 10 * minute
+            && betterDecision(decision, leadingDecisions.get(id))) leadingDecisions.set(id, decision)
+        }
+        recentDecisions.delete(id)
         continue
       }
       for (const [version, monitor] of monitors.entries()) {
-        if (beforeActivation.has(id)) continue
-        const result = monitor.observe(row, event, previous, at, hunter, policies[version])
+        const result = monitor.observe(row, event, previous, at, hunter, policies[version], !beforeActivation.has(id))
+        if (result && at >= firstEligible && at < through) {
+          const bucket = diagnostics[version][Number(at >= splitAt())]
+          const choice: RadarDecision = { id, at, inWindow: Boolean(result.observation.inWindow), reasons: beforeActivation.has(id)
+            ? result.observation.rejected.map((reason) => reason === 'stream-gap' ? 'prior-impulse' : reason) : result.observation.rejected }
+          const old = bucket.get(id)
+          if (betterDecision(choice, old)) bucket.set(id, choice)
+          if (version === policies.length - 1) {
+            const history = recentDecisions.get(id) ?? []
+            history.push(choice)
+            while (history.length && history[0].at < at - 10 * minute) history.shift()
+            recentDecisions.set(id, history)
+          }
+        }
         if (result?.visible && isWarning(result.observation.stage)) {
-          record(version + 1, row, at, result.observation.score, result.observation.stage)
+          record(version + 1, row, at, result.observation.score, result.observation.stage, bar.close)
         }
       }
     }
     previous = event
   }
-  const through = (minutes.at(-1)!.time + 60) * 1000
-  const start = Math.max(knownFrom, (input.bars[Math.ceil(86400 / step)]?.time ?? 0) * 1000)
-  const middle = Math.ceil((start + (through - start) * 0.6) / minute) * minute
+  const start = Math.max(knownFrom, firstEligible)
+  const middle = splitAt()
   const second = Math.ceil((middle + (through - middle) / 2) / minute) * minute
   const report = (warnings: Map<string, Warning>, from: number, through: number) =>
     measurements([...warnings.values()], [...references.values()], minutes, { from, through })
+  const controlReferences = [...references.values()].filter((item) => item.from >= middle && item.through <= through)
+  const successful = controlReferences.filter((item) => item.through + 9 * minute <= through && success(item, minutes, 10) === true)
+  const beforeCross = (items: Reference[]) => {
+    const decisions = items.flatMap((item) => leadingDecisions.get(item.id) ?? [])
+    return { references: items.length, withoutDecision: items.length - decisions.length, filters: summarizeDecisions(decisions) }
+  }
   return { from: start, split: middle, through, minutes: minutes.length,
-    settings: policies, versions: warningSets.map((warnings) => ({
+    settings: policies, diagnostics: diagnostics.map(([training, validation]) => ({ training: summarizeDecisions(training.values()), validation: summarizeDecisions(validation.values()) })),
+    beforeCrossingValidation: { all: beforeCross(controlReferences), successful: beforeCross(successful) },
+    versions: warningSets.map((warnings) => ({
       training: report(warnings, start, middle),
       validation: report(warnings, middle, through),
       walkForward: [{ trainThrough: middle, testThrough: second, scores: report(warnings, middle, second) },

@@ -142,7 +142,7 @@ for (const direction of ['LONG', 'SHORT'] as const) test(`early ${direction} exc
   monitor.cross(episodeId(row), crossing.through, crossing.from, moment.at + 60000)
   const returnPrice = quote(edge - sign * 0.17, 2000)
   assert.equal(monitor.observe(row, returnPrice, undefined, returnPrice.at, settings, radarDefaults)!.visible, false)
-  const retest = { ...row, status: 'RETEST' as const }
+  const retest = { ...row, status: 'RETEST' as const, level: { ...row.level, retestAt: time / 1000 } }
   assert.equal(qualifies(retest, settings, time), 'RETEST')
   assert.equal(monitor.observe(retest, returnPrice, undefined, returnPrice.at, settings, radarDefaults), null)
 })
@@ -153,6 +153,7 @@ test('expanding and noncontracting reactions fail despite proximity; score respo
   const second = quote(100.14, 1000)
   const observe = (item: ScanRow, event = mark) => new PreBreakoutMonitor().observe(item, event, undefined, event.at, settings, radarDefaults)!.observation
   const ready = observe(row)
+  assert.equal(observe({ ...row, confirmed: false }).stage, 'IMMINENT')
   const closer = observe(row, second)
   assert.equal(ready.stage, 'IMMINENT')
   assert.ok(closer.score > ready.score)

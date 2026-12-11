@@ -1,9 +1,11 @@
-import { edgeAt, isPreBreakout, type HunterPolicy } from './hunter.ts'
+import { beforeBoundaryCenter, edgeAt, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { clamp } from './math.ts'
 import type { Bar } from '../levels.ts'
 import type { Factor, ScanRow, Setup } from './types.ts'
 import type { PriceEvent } from './hotStreams.ts'
 import { orderEvidence } from './orderEvidence.ts'
+import type { RadarReason } from './radarDiagnostics.ts'
+import { structuralLevelQuality } from './levelQuality.ts'
 
 export type EarlyStage = 'WATCHING' | 'APPROACHING' | 'PRE_BREAKOUT' | 'IMMINENT'
 export type RadarStage = EarlyStage | 'CROSSED' | 'LATE'
@@ -29,10 +31,10 @@ export function decodeRadar(value: unknown): RadarPolicy {
 }
 export type RadarObservation = {
   episodeId: string; stage: RadarStage; edge: number; distancePct: number; distanceATR: number; insideZone: boolean
-  buffer: number; score: number; coverage: number; factors: Factor[]; rejected: string[]
+  buffer: number; score: number; coverage: number; factors: Factor[]; rejected: RadarReason[]; inWindow?: boolean
   firstAt: number; warningAt?: number; validUntil: number; crossedAt?: number; crossingFrom?: number
   exchangeEventAt: number; receivedAt: number; processedAt: number; source: PriceEvent['source']
-  orderFlow?: ReturnType<typeof orderEvidence>
+  orderFlow?: ReturnType<typeof orderEvidence>; structuralQuality?: number; structuralCoverage?: number | null
 }
 type Episode = {
   stage?: RadarStage; first: Partial<Record<RadarStage, number>>
@@ -116,6 +118,7 @@ export class PreBreakoutMonitor {
   }
 
   hasCrossed(row: Setup) { return this.episodes.get(episodeId(row))?.crossedAt !== undefined }
+  crossingAt(row: Setup) { return this.episodes.get(episodeId(row))?.crossedAt }
   requiresHistory(row: Setup) { return !this.hasCrossed(row) }
   prune(now: number) {
     for (const [id, state] of this.episodes) if (now > state.expires) this.episodes.delete(id)
@@ -159,7 +162,7 @@ export class PreBreakoutMonitor {
     const ratios = shape ? [shape.atrRatio, shape.bbRatio, evidence?.rangeRatio ?? shape.atrRatio] : []
     const ratio = ratios.length ? ratios.reduce((sum, value) => sum + value, 0) / ratios.length : null
     const contraction = ratio === null ? null : 100 / (1 + ratio ** 3)
-    const volatilityContracts = ratio !== null && ratio < 1 && ratios.filter((value) => value < 1).length >= 2
+    const volatilityContracts = ratios.filter((value) => value < 1).length >= 2 && ratios.every((value) => value <= 1.35)
     const geometry = directional ? 55 * smaller + 45 * (1 - Math.exp(-3 * shrink)) : 0
     const compression = row.boundaryType === 'range'
       ? (row.consolidationScore + (directional ? geometry : row.consolidationScore)) / 2 : geometry
@@ -172,8 +175,9 @@ export class PreBreakoutMonitor {
     const multiplier = Math.max(0.6, Math.min(1.5, row.volatilityPct / 0.55))
     const front = Math.min(0.5 * multiplier, policy.maxDistancePct)
     const urgent = Math.min(0.2 * multiplier, front)
+    const structuralQuality = structuralLevelQuality(row.level)
     const values: Record<keyof typeof radarWeights, number | null> = {
-      level: row.levelScore, compression,
+      level: structuralQuality.score, compression,
       proximity: clamp(100 * (1 - Math.max(0, d.distancePct) / (2 * front))),
       approach,
       contraction,
@@ -187,19 +191,19 @@ export class PreBreakoutMonitor {
     const confirmation = orderEvidence(row, d.edge, d.atr, liveChange ?? closeApproach ?? null)
     const score = clamp(factors.reduce((sum, factor) => sum + factor.contribution, 0) + (confirmation?.adjustment ?? 0))
     const coverage = Math.round(factors.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0))
-    const rejected: string[] = []
+    const rejected: RadarReason[] = []
     if (row.quoteVolume < hunter.minVolume || !Number.isFinite(row.quoteVolume)) rejected.push('turnover')
     if (row.level.touches < hunter.minTouches) rejected.push('touches')
-    if (row.levelScore < (policy.strict ? hunter.levelScore : Math.min(65, hunter.levelScore))) rejected.push('level-quality')
+    if (structuralQuality.coverage !== null && structuralQuality.coverage < 80) rejected.push('quality-coverage')
+    if (structuralQuality.score < (policy.strict ? hunter.levelScore : Math.min(65, hunter.levelScore))) rejected.push('level-quality')
     const minShape = row.boundaryType === 'range' ? hunter.rangeScore : hunter.compression
     if (compression < (policy.strict ? minShape : Math.min(55, minShape))) rejected.push('no-structure')
     if (minShape > 0) {
-      if (row.boundaryType !== 'range' && !directional) rejected.push('pullbacks')
-      if (!volatilityContracts) rejected.push('expanding-volatility')
-      const currentApproach = liveChange ?? closeApproach ?? 0
-      if (currentApproach <= (state.stage && isWarning(state.stage) ? -0.08 : 0) || (closeApproach ?? 0) < -0.3) {
-        rejected.push('not-approaching')
-      }
+      if (row.boundaryType !== 'range' && !directional) rejected.push(depths.length < 2 ? 'pullbacks-missing' : 'pullbacks')
+      if (!volatilityContracts) rejected.push(ratio === null ? 'volatility-missing' : 'expanding-volatility')
+      const currentApproach = liveChange === null ? (closeApproach ?? 0) > 0
+        : liveChange > 0.05 || (liveChange >= -0.08 && (closeApproach ?? 0) > 0)
+      if (!currentApproach) rejected.push('not-approaching')
     }
     if (liveChange !== null && liveChange > policy.lateATR && !directional) rejected.push('impulse')
     if (row.boundaryType === 'trend' && (row.level.projection?.geometry ?? 0) < hunter.minTrendGeometry) rejected.push('geometry')
@@ -209,9 +213,15 @@ export class PreBreakoutMonitor {
     if (policy.minLiquidity && (!book?.complete || Math.min(book.bidNotional, book.askNotional) < policy.minLiquidity)) rejected.push('liquidity')
     if (score < (policy.strict ? hunter.readiness : Math.min(65, hunter.readiness))) rejected.push('readiness')
     const held = (stage: RadarStage) => state.stage === stage ? 1.12 : 1
+    const beforeCenter = beforeBoundaryCenter(row, event.price, event.at / 1000)
+    const inWindow = beforeCenter
+      && d.distancePct <= Math.min(policy.maxDistancePct, front * Math.max(held('PRE_BREAKOUT'), held('IMMINENT')))
+    if (!allowEarly) rejected.push('stream-gap')
+    if (state.crossedAt !== undefined) rejected.push('already-crossed')
+    if (!beforeCenter) rejected.push('wrong-side')
+    else if (!inWindow) rejected.push('out-of-range')
     let stage: RadarStage = d.distancePct <= multiplier * held('APPROACHING') ? 'APPROACHING' : 'WATCHING'
-    if (allowEarly && !rejected.length && d.difference > (row.level.high - row.level.low) / 2
-      && d.distancePct <= Math.min(policy.maxDistancePct, front * Math.max(held('PRE_BREAKOUT'), held('IMMINENT')))) {
+    if (!rejected.length) {
       stage = d.distancePct <= urgent * held('IMMINENT') ? 'IMMINENT' : 'PRE_BREAKOUT'
     }
     if (state.crossedAt !== undefined) stage = lateEntry(row, d, policy) ? 'LATE' : 'CROSSED'
@@ -220,13 +230,13 @@ export class PreBreakoutMonitor {
     state.first[stage] ??= now
     state.stage = stage
     const observation: RadarObservation = { episodeId: id, stage, edge: d.edge, distancePct: d.distancePct,
-      distanceATR: d.distanceATR, insideZone: d.insideZone, buffer, score, coverage, factors, rejected,
+      distanceATR: d.distanceATR, insideZone: d.insideZone, buffer, score, coverage, factors, rejected, inWindow,
       firstAt: state.first[stage]!, warningAt: state.first.PRE_BREAKOUT === undefined ? state.first.IMMINENT
         : Math.min(state.first.PRE_BREAKOUT, state.first.IMMINENT ?? Infinity), validUntil: Math.min(row.freshUntil ?? Infinity,
         now + (isWarning(stage) ? policy.ttlMs : Math.max(policy.ttlMs, 1.5 * monitorCadence(d.distancePct)))),
       crossedAt: state.crossedAt, crossingFrom: state.crossingFrom,
       exchangeEventAt: event.exchangeEventAt ?? event.at, receivedAt: event.receivedAt ?? now, processedAt: now, source: event.source,
-      orderFlow: confirmation }
+      orderFlow: confirmation, structuralQuality: structuralQuality.score, structuralCoverage: structuralQuality.coverage }
     return { observation, transition, first, crossing, outside: d.difference < 0, visible: state.crossedAt === undefined && d.distancePct <= 2 * multiplier * held('WATCHING') }
   }
 }

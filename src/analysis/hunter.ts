@@ -99,8 +99,29 @@ export function grade<T extends Setup>(setup: T, policy: HunterPolicy): T {
     confirmationScore: confirmationFactors?.reduce((sum, factor) => sum + factor.contribution, 0) }
 }
 
-export const isPreBreakout = (setup: Setup) => setup.confirmed && setup.level.breakTime === null
+export const isPreBreakout = (setup: Setup) => setup.level.breakTime === null && setup.level.confirmedAt === null
   && !['BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT', 'INVALIDATED', 'LATE'].includes(setup.status)
+
+export function beforeBoundaryCenter(setup: Setup, price: number, time: number) {
+  const mark = setup.direction === 'LONG' ? setup.level.high : setup.level.low
+  const center = setup.level.price + (edgeAt(setup.level, setup.direction, time) - mark)
+  return Number.isFinite(price) && price > 0 && (setup.direction === 'LONG' ? price < center : price > center)
+}
+
+export const recentEventMs = 10 * 60000
+export function breakoutEventAt(row: ScanRow) {
+  if (row.status !== 'RETEST') {
+    const crossing = row.firstCrossAt ?? row.radar?.crossedAt
+    if (crossing !== undefined) return crossing
+  }
+  const actual = row.status === 'RETEST' ? row.level.retestAt : row.level.breakTime ?? row.eventAt
+  return actual === undefined ? undefined : actual * 1000
+}
+
+export function breakoutCurrent(row: ScanRow, now: number) {
+  const at = breakoutEventAt(row)
+  return at !== undefined && at <= now && now - at <= recentEventMs
+}
 
 export function readyReasons(row: Setup, policy: HunterPolicy, available: { volume: number | null; current: boolean }) {
   const reasons: string[] = []
@@ -127,14 +148,12 @@ export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
   const price = row.livePrice ?? row.price
   const edge = edgeAt(row.level, row.direction, now / 1000)
   const outside = row.direction === 'LONG' ? price > edge : price < edge
-  if (row.status === 'BREAKOUT' || row.status === 'CONFIRMED') return 'BREAKOUT'
-  if (row.status === 'LATE') return 'BREAKOUT'
-  if (row.status === 'RETEST') return 'RETEST'
+  if (row.status === 'BREAKOUT' || row.status === 'CONFIRMED' || row.status === 'LATE') return breakoutCurrent(row, now) ? 'BREAKOUT' : null
+  if (row.status === 'RETEST') return breakoutCurrent(row, now) ? 'RETEST' : null
   if (row.radar) {
     if (!isPreBreakout(row) || now > row.radar.validUntil || row.radar.crossedAt !== undefined || outside) return null
     if (row.status === 'PRE_BREAKOUT' || row.status === 'IMMINENT') {
-      const distance = row.direction === 'LONG' ? edge - price : price - edge
-      return row.radar.stage === row.status && distance > (row.level.high - row.level.low) / 2 ? 'READY' : null
+      return row.radar.stage === row.status && beforeBoundaryCenter(row, price, now / 1000) ? 'READY' : null
     }
     return 'NEAR LEVEL'
   }

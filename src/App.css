@@ -187,6 +187,9 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .hunter-settings { padding:12px; border-bottom:1px solid #344139; max-height:42vh; overflow:auto; }
 .hunter-settings fieldset { margin:8px 0; border:1px solid #344139; }
 .hunter-settings label { margin-right:8px; }
+.radar-filter-counts { border-collapse:collapse; width:min(100%, 800px); margin-block:8px; font-size:11px; }
+.radar-filter-counts th,.radar-filter-counts td { padding:4px 8px; border-bottom:1px solid #344139; text-align:right; }
+.radar-filter-counts :is(th,td):first-child { text-align:left; }
 .hunter-notice { padding:8px 12px; }
 .hunter-statistics { overflow:auto; flex:1; min-height:0; }
 .hunter-statistics > details { padding:12px 20px; }
