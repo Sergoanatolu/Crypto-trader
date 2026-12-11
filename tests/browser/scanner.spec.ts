@@ -74,6 +74,35 @@ test('mobile keeps the chart and dedicated controls reachable', async ({ page, c
   await page.screenshot({ path: 'test-results/hunter-mobile.png' })
 })
 
+test('Shift-drag measures rises and falls on the price chart', async ({ page, context }) => {
+  await markets(context)
+  await page.goto('./')
+  await expect(page.locator('.local-chart canvas').first()).toBeVisible()
+  await expect(page.locator('.chart-loading')).toHaveCount(0)
+  const chart = (await page.locator('.local-chart').boundingBox())!
+  const x = chart.x + chart.width * 0.4, y = chart.y + 180
+  const result = page.getByLabel('Зміна ціни', { exact: true })
+  const measure = async (offset: number) => {
+    await page.mouse.move(x, y)
+    await page.keyboard.down('Shift')
+    await page.mouse.down()
+    await page.mouse.move(x + 80, y + offset, { steps: 4 })
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+  }
+  await measure(-65)
+  await expect(result).toHaveText(/^\+\d+,\d{2}\s*%$/)
+  await measure(65)
+  await expect(result).toHaveText(/^[-−]\d+,\d{2}\s*%$/)
+  await page.keyboard.press('Escape')
+  await expect(result).toHaveCount(0)
+  await page.mouse.move(x, y)
+  await page.keyboard.down('Shift')
+  await page.mouse.move(x, y - 55)
+  await page.keyboard.up('Shift')
+  await expect(result).toHaveText(/^\+\d+,\d{2}\s*%$/)
+})
+
 test('a complete 600-pair cycle is virtualized and deduplicated', async ({ page, context }) => {
   test.setTimeout(120000)
   await markets(context, 600)

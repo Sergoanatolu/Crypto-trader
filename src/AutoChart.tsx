@@ -1,5 +1,6 @@
 import type { Setup } from './analysis/types'
 import { TechnicalOverlay } from './TechnicalOverlay'
+import { ChartRuler } from './ChartRuler'
 import { MarketAnalytics } from './MarketAnalytics'
 import { fetchBars } from './marketBars'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
@@ -358,6 +359,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
     {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} />}
+    {drawingApi?.identity === identity && <ChartRuler key={identity} api={drawingApi} shell={shell} container={container} />}
     {(!hunter || showDrawing) && drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>
 }
