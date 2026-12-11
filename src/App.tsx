@@ -3,10 +3,8 @@ import { BreakoutScanner } from './BreakoutScanner'
 import type { ScanRow } from './analysis/types'
 import { AutoChart } from './AutoChart'
 import './App.css'
-const BacktestPanel = lazy(() => import('./TerminalPanels').then((module) => ({ default: module.BacktestPanel })))
-const JournalPanel = lazy(() => import('./TerminalPanels').then((module) => ({ default: module.JournalPanel })))
 const LiquidityPanel = lazy(() => import('./LiquidityPanel').then((module) => ({ default: module.LiquidityPanel })))
-const tabs = [['Scanner', 'Сканер'], ['Heatmap', 'Ліквідність'], ['Backtest', 'Статистика'], ['Alerts', 'Сповіщення']] as const
+const tabs = [['Scanner', 'Сканер'], ['Heatmap', 'Ліквідність']] as const
 const ignoreChartPrice = () => {}
 
 type Market = { symbol: string; name: string; price: string; change: number; quoteVolume?: number; tickSize?: number; pulse?: number; direction?: 'up' | 'down' }
@@ -17,9 +15,8 @@ function App() {
   const [marketError, setMarketError] = useState('')
   const [connection, setConnection] = useState('Підключення')
   const [tab, setTab] = useState('Scanner')
-  const activeMarket = marketData.find((market) => market.symbol === selected)
-  const activePrice = activeMarket ? Number(activeMarket.price.replace(/,/g, '')) : null
   const handleSetup = useCallback((row: ScanRow) => { setSelected(row.symbol); setChartSetup(row) }, [])
+  const handleMarket = useCallback((symbol: string) => { setSelected(symbol); setChartSetup(null) }, [])
 
   useEffect(() => {
     let stopped = false
@@ -72,7 +69,7 @@ function App() {
   }, [])
 
   const scanMarkets = useMemo(() => marketData.map((m) => ({
-    symbol: m.symbol, quoteVolume: m.quoteVolume ?? 0, change: m.change,
+    symbol: m.symbol, name: m.name, quoteVolume: m.quoteVolume ?? 0, change: m.change,
     price: Number(m.price.replace(/,/g, '')), observedAt: m.pulse, tickSize: m.tickSize,
   })), [marketData])
   return <main className="app-shell terminal-host hunter-host">
@@ -85,13 +82,9 @@ function App() {
     </nav>
     <Suspense fallback={<div className="terminal-panel">Завантаження…</div>}>
       {tab === 'Heatmap' && <LiquidityPanel key={selected} symbol={selected} />}
-      {tab === 'Backtest' && <div className="hunter-statistics">
-        <BacktestPanel key={selected} symbol={selected} />
-        <details><summary>Архів сигналів</summary><JournalPanel symbol={selected} price={activePrice} priceAt={activeMarket?.pulse} historyOnly /></details>
-      </div>}
-      {tab === 'Alerts' && <JournalPanel symbol={selected} price={activePrice} priceAt={activeMarket?.pulse} alertsOnly />}
     </Suspense>
-    <BreakoutScanner visible={tab === 'Scanner'} markets={scanMarkets} connection={connection} marketError={marketError} onSelect={handleSetup}>
+    <BreakoutScanner visible={tab === 'Scanner'} markets={scanMarkets} connection={connection} marketError={marketError}
+      onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket}>
       {tab === 'Scanner' && <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`}
         symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice}
         focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} hunter />}

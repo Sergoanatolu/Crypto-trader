@@ -37,12 +37,12 @@ try {
   await expect(page.locator('.liquidity-panel')).toContainText('Потік синхронізовано', { timeout: 30000 })
   await expect(page.locator('.liquidity-panel')).toHaveAttribute('data-tape-ready', 'true', { timeout: 20000 })
   evidence.depthAndTrades = true
-  await page.getByRole('button', { name: 'Статистика', exact: true }).click()
-  await page.getByRole('button', { name: 'Запустити бектест', exact: true }).click()
-  await expect(page.locator('.metric-cards')).toBeVisible({ timeout: 60000 })
-  evidence.backtest = await page.locator('.metric-cards').innerText()
-  await page.getByRole('button', { name: 'Сповіщення', exact: true }).click()
-  await expect(page.locator('.terminal-panel h2')).toHaveText('Сповіщення')
+  await page.getByRole('button', { name: 'Сканер', exact: true }).click()
+  await page.getByRole('button', { name: 'Пари', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETHUSDT')
+  await page.locator('.manual-market-list .market-row').filter({ hasText: 'ETHUSDT' }).click()
+  await expect(page.locator('.local-chart-tools strong')).toHaveText('ETHUSDT')
+  evidence.manualMarketSelection = true
 } catch (error) { evidence.failure = String(error).slice(0, 1600) }
 finally {
   evidence.observedAt = new Date().toISOString()

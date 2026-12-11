@@ -8,6 +8,7 @@ import { decodeScannerSettings } from './analysis/scannerSettings'
 import type { Direction, ScanMarket, ScanRow, Status } from './analysis/types'
 import { capturedFacts, type LiveFacts } from './market/facts'
 import { SetupDiagnostics } from './SetupDiagnostics'
+import { MarketList } from './MarketList'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
 
@@ -48,9 +49,10 @@ const labels = {
   confirmations: 'Закриття для підтвердження', bufferATR: 'Буфер підтвердження, ATR',
 }
 
-export function BreakoutScanner({ markets, visible, connection, marketError, onSelect, children }: {
-  markets: ScanMarket[]; visible: boolean; connection: string; marketError: string
+export function BreakoutScanner({ markets, visible, connection, marketError, onSelect, selectedSymbol, onSelectMarket, children }: {
+  markets: (ScanMarket & { name?: string })[]; visible: boolean; connection: string; marketError: string
   onSelect: (row: ScanRow) => void; children: ReactNode
+  selectedSymbol: string; onSelectMarket: (symbol: string) => void
 }) {
   const [policy, setPolicy, storageError] = useSavedState(hunterPolicyKey, hunterDefaults, decodeHunter)
   const [draft, setDraft] = useState(policy)
@@ -60,6 +62,7 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   const [watch, setWatch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v4', alertDefaults, decodeAlerts)
   const [mode, setMode] = useState<HunterMode>('READY')
+  const [listMode, setListMode] = useState<'markets' | 'signals'>('markets')
   const [direction, setDirection] = useState<'ALL' | Direction>('ALL')
   const [query, setQuery] = useState('')
   const [running, setRunning] = useState(false)
@@ -158,8 +161,8 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   const rows = groups[mode]
   const focused = selected ? Object.values(entries).find((items) => items.some((row) => row.id === selected.id))?.find((row) => row.id === selected.id) ?? selected : null
   useEffect(() => {
-    if (focused && selected && focused.status !== selected.status) onSelect(focused)
-  }, [focused, selected, onSelect])
+    if (listMode === 'signals' && focused && selected && focused.status !== selected.status) onSelect(focused)
+  }, [focused, selected, onSelect, listMode])
   const rowHeight = 66, start = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(scroll / rowHeight) - 3))
   const current = (key: 'frames' | 'higherFrames', frame: string) => draft[key].includes(frame)
   const updateFrame = (key: 'frames' | 'higherFrames', frame: string) => setDraft((previous) => ({
@@ -170,12 +173,12 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
   return <section className="hunter-workspace" hidden={!visible} aria-label="Сканер пробоїв">
     <header className="hunter-bar">
       <div className="hunter-modes" role="group" aria-label="Стадія">
-        {hunterModes.map((item) => <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setScroll(0) }}>{modeLabels[item]} <b>{groups[item].length}</b></button>)}
+        {hunterModes.map((item) => <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{modeLabels[item]} <b>{groups[item].length}</b></button>)}
       </div>
       <label>Напрямок <select value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
         <option value="ALL">Усі</option><option>LONG</option><option>SHORT</option>
       </select></label>
-      <button disabled={!markets.length} onClick={() => setRunning((value) => !value)}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button>
+      <button disabled={!markets.length} onClick={() => { if (!running) setListMode('signals'); setRunning(!running) }}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button>
       <button aria-expanded={configuring} onClick={() => setConfiguring((value) => !value)}>Налаштування</button>
       <span className="hunter-feed">{connection} · {progress?.coveredPairs ?? 0}/{markets.length} пар</span>
     </header>
@@ -227,6 +230,14 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
     </div>}
     <div className="hunter-grid">
       <aside className="hunter-list">
+        <div className="hunter-list-tabs" role="group" aria-label="Ліва панель">
+          <button aria-pressed={listMode === 'markets'} onClick={() => setListMode('markets')}>Пари</button>
+          <button aria-pressed={listMode === 'signals'} onClick={() => setListMode('signals')}>Ситуації</button>
+        </div>
+        <div className="hunter-panel-list" hidden={listMode !== 'markets'}>
+          <MarketList markets={markets} selected={selectedSymbol} onSelect={(symbol) => { setSelected(null); onSelectMarket(symbol) }} />
+        </div>
+        {listMode === 'signals' && <>
         <input aria-label="Знайти ситуацію" value={query} placeholder="Пошук за символом" onChange={(e) => { setQuery(e.target.value); setScroll(0) }} />
         <div className="scanner-table-scroll" onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
           {!rows.length && <p className="scanner-empty">{running ? 'У цій стадії немає ситуацій за поточними порогами.' : 'Запустіть сканування ф’ючерсів.'}</p>}
@@ -242,9 +253,10 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
             </button>)}
           </div>
         </div>
+        </>}
       </aside>
       <div className="hunter-chart">{children}</div>
-      <aside className="hunter-detail">
+      {listMode === 'signals' && <aside className="hunter-detail">
         {focused ? <>
           <strong>{focused.symbol} · {focused.frame} · {focused.direction}</strong>
           <p>{focused.formation} · {focused.status}</p>
@@ -253,7 +265,7 @@ export function BreakoutScanner({ markets, visible, connection, marketError, onS
           <SetupDiagnostics setup={focused} />
           <p>Обсяг за 24 год {formatPrice(focused.quoteVolume)} USDT · RVOL {focused.rvol?.toFixed(2) ?? 'N/A'}</p>
         </> : <p>Виберіть ситуацію, щоб переглянути рівень, оцінки й ризики.</p>}
-      </aside>
+      </aside>}
     </div>
     {notice && <div className="scanner-notices hunter-notice" role="status">
       {notice.symbol} · {notice.frame} · {notice.direction} · {notice.status} · {formatPrice(notice.level.price)}

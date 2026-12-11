@@ -18,17 +18,24 @@ async function markets(context: BrowserContext, count = 2, rateLimit = false) {
     return route.fulfill({ json: raw })
   })
 }
-test('Hunter starts in READY with four dedicated views and the chart available', async ({ page, context }) => {
+test('manual pair selection works without starting the scanner', async ({ page, context }) => {
   await markets(context)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('./')
-  await expect(page.locator('.terminal-nav button')).toHaveCount(4)
+  await expect(page.locator('.terminal-nav button')).toHaveText(['Сканер', 'Ліквідність'])
   await expect(page.locator('.hunter-modes button')).toHaveCount(4)
   await expect(page.getByRole('button', { name: /^Готові/ })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.local-chart')).toBeVisible()
   await expect(page.locator('.hunter-rvol')).toBeVisible()
-  await expect(page.locator('.market-list')).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETH')
+  await page.locator('.market-list .market-row').filter({ hasText: 'ETHUSDT' }).click()
+  await expect(page.locator('.local-chart-tools strong')).toHaveText('ETHUSDT')
+  await expect(page.locator('.scanner-progress')).toContainText('Сканування зупинено')
+  await page.getByRole('button', { name: 'Ситуації', exact: true }).click()
+  await expect(page.locator('.market-list')).toBeHidden()
+  await page.getByRole('button', { name: 'Пари', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Знайти пару' })).toHaveValue('ETH')
   expect(errors).toEqual([])
 })
 

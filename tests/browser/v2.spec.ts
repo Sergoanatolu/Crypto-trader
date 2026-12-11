@@ -34,25 +34,25 @@ test('closed kline updates during cold bootstrap without waiting for the whole m
   expect(Number(await page.locator('.scanner-diagnostics').getAttribute('data-processing-lag'))).toBeLessThan(2000)
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
 })
-test('signal archive survives reload and Statistics exports the causal backtest', async ({ context, page }) => {
+test('signal archive survives reload with the journal out of navigation', async ({ context, page }) => {
   await provider(context)
   await page.goto('./')
   await page.locator('.hunter-bar > button').first().click()
   await expect(page.locator('.scanner-progress')).toContainText('2/2')
+  const count = () => page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open('breakout-terminal')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      if (!db.objectStoreNames.contains('events')) { db.close(); resolve(0); return }
+      const request = db.transaction('events').objectStore('events').count()
+      request.onerror = () => { db.close(); reject(request.error) }
+      request.onsuccess = () => { db.close(); resolve(request.result) }
+    }
+  }))
+  await expect.poll(count).toBeGreaterThan(0)
   await page.reload()
-  await page.locator('.terminal-nav button').nth(2).click()
-  await page.locator('.hunter-statistics > details > summary').click()
-  await expect(page.locator('.journal-events details').first()).toBeVisible()
-  await page.locator('.hunter-statistics > details > summary').click()
-  await page.locator('.backtest-controls button').first().click()
-  await expect(page.locator('.metric-cards')).toBeVisible({ timeout: 30000 })
-  const download = page.waitForEvent('download')
-  await page.locator('.metric-cards ~ button').nth(1).click()
-  const path = await (await download).path()
-  const report = JSON.parse(readFileSync(path!, 'utf8'))
-  expect(report.version).toBe('4.0.0')
-  expect(report.events.length).toBeGreaterThan(0)
-  expect(report.caveats.join(' ')).toContain('survivorship')
+  expect(await count()).toBeGreaterThan(0)
 })
 test('missing OI remains N/A, flow panes are synchronized, and drawings still persist', async ({ context, page }) => {
   await provider(context, { oiMissing: true }); await page.goto('./')
