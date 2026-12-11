@@ -1,8 +1,9 @@
+import { SetupDiagnostics } from './SetupDiagnostics'
 import { useEffect, useRef, useState } from 'react'
 import type { Logical, UTCTimestamp } from 'lightweight-charts'
 import type { DrawingChart } from './DrawingTools'
 import type { Report, Setup } from './analysis/types'
-import { analysisConfig, frameSeconds, factorLabels } from './analysis/config'
+import { analysisConfig, frameSeconds, factorLabels, extraFactorLabels } from './analysis/config'
 import { decodeScannerSettings } from './analysis/scannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
@@ -31,7 +32,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId }: { api: Drawing
     const index = api.chart.timeScale().timeToIndex(setup.level.anchorTime as UTCTimestamp, true)
     if (index === null) return
     focusedOnce.current = focusId
-    api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, index - 20), to: api.candles.data().length + 12 })
+    api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, index - 20, api.candles.data().length - 300), to: api.candles.data().length + 5 })
   }, [report, focusId, api])
   useEffect(() => {
     const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' })
@@ -55,8 +56,14 @@ export function TechnicalOverlay({ api, symbol, frame, focusId }: { api: Drawing
     const element = canvas.current, ctx = element?.getContext('2d')
     if (!element || !ctx) return
     let animation = 0
+    let drawnState: typeof snapshot.current | undefined
+    let previousViewport = ''
     const render = () => {
       const w = api.chart.timeScale().width(), h = api.chart.panes()[0].getHeight(), dpr = window.devicePixelRatio || 1
+      const range = api.chart.timeScale().getVisibleLogicalRange()
+      const viewport = `${w}:${h}:${dpr}:${range?.from}:${range?.to}:${api.candles.coordinateToPrice(0)}:${api.candles.coordinateToPrice(h)}`
+      if (drawnState === snapshot.current && previousViewport === viewport) { animation = requestAnimationFrame(render); return }
+      drawnState = snapshot.current; previousViewport = viewport
       if (element.width !== Math.round(w * dpr) || element.height !== Math.round(h * dpr)) { element.width = Math.round(w * dpr); element.height = Math.round(h * dpr); element.style.width = `${w}px`; element.style.height = `${h}px` }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h)
       const { report: r, layers: l, focusId: focus } = snapshot.current
@@ -114,9 +121,9 @@ export function TechnicalOverlay({ api, symbol, frame, focusId }: { api: Drawing
       <label className="layer-option">Сила рівня ≥<input type="number" min="0" max="100" value={layers.minScore} onChange={(e) => setLayers((s) => ({ ...s, minScore: Math.max(0, Math.min(100, Number(e.target.value))) }))} /></label>
       <label className="layer-option">Максимум рівнів<input type="number" min="1" max="20" value={layers.maxLevels} onChange={(e) => setLayers((s) => ({ ...s, maxLevels: Math.max(1, Math.min(20, Number(e.target.value))) }))} /></label>
       {(error || report?.issues.length || storageError) && <p role="status" className="scanner-error">{error || report?.issues.join(', ') || 'Не вдалося зберегти налаштування'}</p>}
-      <p>ATR {formatPrice(report?.atr ?? 0)} · RVOL {(report?.rvol ?? 0).toFixed(2)}</p>
+      <p>ATR {report ? formatPrice(report.atr) : 'N/A'} · RVOL {report?.rvol?.toFixed(2) ?? 'N/A'}</p>
       {report?.patterns.map((p) => <p key={p.type}>{p.type} · {p.score}/100 · {p.direction ?? 'Напрямок не визначено'}</p>)}
-      {focused && <><strong>{focused.formation} · {focused.status}</strong><p>{focused.direction} · Breakout {focused.breakoutScore}/100</p>{focused.factors.map((f) => <div className="score-factor" key={f.name}><span>{factorLabels[f.name] ?? f.name} · {f.weight.toFixed(0)}%</span><b>{f.value === null ? 'Невідомо' : `+${f.contribution.toFixed(1)}`}</b></div>)}</>}
+      {focused && <><strong>{focused.formation} · {focused.status}</strong><SetupDiagnostics setup={focused} /><p>{focused.direction} · Breakout {focused.breakoutScore}/100</p>{focused.factors.map((f) => <div className="score-factor" key={f.name}><span>{factorLabels[f.name] ?? extraFactorLabels[f.name] ?? f.name} · {f.weight.toFixed(0)}%</span><b>{f.value === null ? 'Невідомо' : `+${f.contribution.toFixed(1)}`}</b></div>)}</>}
       {report?.compression && <p>Compression {report.compression.score}/100 · {report.compression.direction}<br />{report.compression.reasons.join(' · ')}</p>}
       {report?.consolidation && <p>Consolidation {report.consolidation.score}/100 · {report.consolidation.status}<br />{formatPrice(report.consolidation.low)} – {formatPrice(report.consolidation.high)}<br />{report.consolidation.widthPct.toFixed(2)}% / {report.consolidation.widthATR.toFixed(1)} ATR · {report.consolidation.bars} св. / {report.consolidation.minutes} хв · позиція {(report.consolidation.position * 100).toFixed(0)}%</p>}
       <details><summary>Рівні ({report?.levels.length ?? 0})</summary>{report?.levels.map((z) => <div className="zone-detail" key={z.id}><strong>{z.kind === 'high' ? 'Опір' : 'Підтримка'} {formatPrice(z.price)} · {z.score}/100</strong><p>{formatPrice(z.low)} – {formatPrice(z.high)}<br />{z.touches} дотиків · {z.reactions} реакцій · {z.status}<br />{z.distancePct.toFixed(2)}% / {z.distanceATR.toFixed(2)} ATR<br />Створено {new Date(z.createdAt * 1000).toLocaleString('uk-UA')}<br />Дотик {new Date(z.lastTouch * 1000).toLocaleString('uk-UA')}</p></div>)}</details>

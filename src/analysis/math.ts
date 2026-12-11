@@ -38,8 +38,9 @@ export function confirmedPivots(bars: Bar[], atr: number[], cfg: AnalysisConfig 
   return result.sort((a, b) => a.confirmedAt - b.confirmedAt)
 }
 export function relativeVolume(bars: Bar[]) {
+  if (bars.length < 21) return null
   const baseline = mean(bars.slice(-21, -1).map((b) => b.volume))
-  return baseline > 0 ? bars.at(-1)!.volume / baseline : 0
+  return baseline > 0 ? bars.at(-1)!.volume / baseline : null
 }
 export function bandWidth(bars: Bar[]) {
   const values = bars.slice(-20).map((b) => b.close), avg = mean(values)

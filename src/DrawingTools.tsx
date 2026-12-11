@@ -8,7 +8,7 @@ import type { Point, Shape } from './savedChartState'
 import type { Bar, Level } from './levels'
 
 type Tool = 'cursor' | Shape['tool']
-export type DrawingChart = { chart: IChartApi; candles: ISeriesApi<'Candlestick'>; duration: number; bars: () => Bar[] }
+export type DrawingChart = { chart: IChartApi; candles: ISeriesApi<'Candlestick'>; duration: number; bars: () => Bar[]; active: () => boolean }
 const tools = [
   { id: 'cursor', label: 'Курсор / вибір', icon: Crosshair },
   { id: 'trend', label: 'Трендова лінія', icon: TrendingUp },
@@ -45,6 +45,8 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
     if (!element) return
     const ctx = element.getContext('2d')!
     let animation = 0
+    let drawnState: typeof snapshot.current | undefined
+    let previousViewport = ''
     let paths: { id: string; path: Path2D }[] = []
     const toScreen = (point: Point) => {
       const scale = api.chart.timeScale()
@@ -60,6 +62,11 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
       const w = api.chart.timeScale().width()
       const h = api.chart.panes()[0].getHeight()
       const dpr = window.devicePixelRatio || 1
+      const state = snapshot.current
+      const range = api.chart.timeScale().getVisibleLogicalRange()
+      const viewport = `${w}:${h}:${dpr}:${range?.from}:${range?.to}:${api.candles.coordinateToPrice(0)}:${api.candles.coordinateToPrice(h)}:${draft.current?.id ?? ''}`
+      if (drawnState === state && previousViewport === viewport && !draft.current) { animation = requestAnimationFrame(render); return }
+      drawnState = state; previousViewport = viewport
       if (element.width !== Math.round(w * dpr) || element.height !== Math.round(h * dpr)) {
         element.width = Math.round(w * dpr); element.height = Math.round(h * dpr)
         element.style.width = `${w}px`; element.style.height = `${h}px`
@@ -67,10 +74,9 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, w, h)
       paths = []
-      const state = snapshot.current
       // Continue automatic swing lines through the empty space to the price axis.
       // The series supplies the price label; this overlay keeps the ray horizontal.
-      const lastBar = api.candles.data().at(-1)
+      const lastBar = state.autoLevels.length ? api.candles.data().at(-1) : undefined
       if (lastBar && typeof lastBar.time === 'number') {
         const endX = api.chart.timeScale().timeToCoordinate(lastBar.time)
         for (const level of state.autoLevels) {

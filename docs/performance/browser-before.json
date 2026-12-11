@@ -1,0 +1,12 @@
+{
+  "workload": "600 synthetic symbols, 2 TF, real fixture replayed, 20ms HTTP latency, 1ms pacing; not live throughput",
+  "label": "before",
+  "elapsedMs": 59076,
+  "firstResultMs": 744,
+  "pageTaskCpuSeconds": 41.805234999999996,
+  "pageJSHeapBytes": 54977392,
+  "requests": 1810,
+  "errors": [],
+  "uiFrameLatencyMs": 6.5,
+  "progress": "1200/1200 · цикл 1 · помилок 0 · TEST597USDT 15m · 4800 ситуацій · 00:16:41\nОцінка — евристика, не ймовірність."
+}

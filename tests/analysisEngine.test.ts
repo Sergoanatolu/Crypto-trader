@@ -33,6 +33,7 @@ test('horizontal clusters count independent reactions and suppress nearby duplic
   const high = report.levels.find((z) => z.originalKind === 'high')!
   assert.ok(high.touches >= 5); assert.ok(high.reactions >= 4)
   assert.ok(high.low < high.price && high.high > high.price)
+  assert.ok(high.createdAt > high.anchorTime)
   for (const z of report.levels) for (const other of report.levels) if (z !== other && z.kind === other.kind) assert.ok(Math.abs(z.price - other.price) > report.atr * cfg.zoneATR)
 })
 test('breakout, volume-confirmed role reversal, retest and failed breakout have explicit states', () => {
@@ -43,6 +44,7 @@ test('breakout, volume-confirmed role reversal, retest and failed breakout have 
   assert.equal(levels(append([106])).status, 'BREAKOUT')
   const confirmed = levels(append([106, 107]))
   assert.equal(confirmed.status, 'CONFIRMED'); assert.equal(confirmed.kind, 'low'); assert.equal(confirmed.roleReversed, true)
+  assert.equal(confirmed.confirmedAt, append([106, 107]).at(-1)!.time + 300)
   const retest = append([106, 107, high.price + 0.1]); retest.at(-1)!.low = high.price - 0.2
   assert.equal(levels(retest).status, 'RETEST')
   assert.equal(levels(append([106, 101])).status, 'FALSE_BREAKOUT')
@@ -110,8 +112,9 @@ test('replay emits only causal status transitions and preserves past signals on 
 })
 test('scores normalize configured weights and do not invent missing confluence', () => {
   const scored = scoreFactors({ level: 100, compression: 100, distance: 100, volume: 100, volatility: 100, confluence: null })
-  assert.equal(scored.score, 90); assert.equal(scored.factors.at(-1)!.value, null)
-  assert.equal(scoreFactors({ level: 100, compression: 100, distance: 100, volume: 100, volatility: 100, confluence: 100 }).score, 100)
+  assert.equal(scored.score, 69); assert.equal(scored.factors.at(-1)!.value, null)
+  assert.equal(scoreFactors({ level: 100, compression: 100, distance: 100, volume: 100, volatility: 100, confluence: 100 }).score, 77)
+  assert.equal(scoreFactors({ level: 100, compression: 100, distance: 100, volume: 100, volatility: 100, confluence: 100, liquidity: 100, freeSpace: 100, marketContext: 100, flow: 100 }).score, 100)
 })
 test('scanner settings recover from invalid storage and filters apply deterministic thresholds', () => {
   assert.deepEqual(decodeScannerSettings({ frames: ['bogus'], distance: -1 }).frames, ['5m'])

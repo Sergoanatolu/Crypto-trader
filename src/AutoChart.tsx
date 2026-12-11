@@ -1,11 +1,12 @@
 import { TechnicalOverlay } from './TechnicalOverlay'
+import { MarketAnalytics } from './MarketAnalytics'
 import { fetchBars } from './marketBars'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
 import { findStructureLevels } from './structureLevels'
 import { useEffect, useRef, useState } from 'react'
 import { CandlestickSeries, ColorType, createChart, LineSeries } from 'lightweight-charts'
 import type { ISeriesApi, UTCTimestamp } from 'lightweight-charts'
-import { dayStart, findLevels, kyivDay } from './levels'
+import { findLevels, kyivDay } from './levels'
 import type { Bar, Level } from './levels'
 import { analyzeLevel } from './levelAnalysis'
 import type { FrameLevels, LevelAnalysis } from './levelAnalysis'
@@ -76,6 +77,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
     }
   }
   const [drawingApi, setDrawingApi] = useState<(DrawingChart & { identity: string }) | null>(null)
+  const [showMarketData, setShowMarketData] = useState(false)
   const [visibleFrames, setVisibleFrames, timeframeStorageError] = useSavedState('vanta-timeframes-v1', defaultTimeframes, decodeTimeframes)
   const [frame, setFrame] = useState(() => initialFrame ?? (visibleFrames.includes('5m') ? '5m' : visibleFrames[0]))
   const [editingFrames, setEditingFrames] = useState(false)
@@ -106,6 +108,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
   const [retry, setRetry] = useState(0)
   const [showLevels, setShowLevels] = useState(false)
   const [error, setError] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [insights, setInsights] = useState<{ identity: string; items: LevelAnalysis[]; unavailableFrames: string[]; updatedAt: number | null } | null>(null)
   const [selectedLevel, setSelectedLevel] = useState<{ identity: string; time: number; kind: Level['kind']; sourceFrame?: string } | null>(null)
   const lines = useRef<ISeriesApi<'Line'>[]>([])
@@ -168,7 +171,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
       setInsights({ identity, items: liveItems, unavailableFrames, updatedAt: analysisBars.length ? analysisBars[analysisBars.length - 1].time + duration : null })
       if (livePrice > 0) alertMonitor.current(symbol, frame, liveItems, livePrice)
     }
-    rebuildCurrent.current = () => { rebuildLevels(); refreshInsights() }
+    rebuildCurrent.current = () => { rebuildLevels(); refreshInsights(); if (visible.current && historyReady && analysisBars.length < 2200) void loadOlder() }
     setSelectedLevel(null)
     const chart = createChart(container.current, {
       autoSize: true,
@@ -200,16 +203,20 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
     const loadOlder = async () => {
       if (stopped || !historyReady || loadingOlder || historyEnded) return
       loadingOlder = true
+      let advanced = false
       try {
         const batch = await fetchBars(symbol, frame, controller.signal, firstChartTime * 1000 - 1)
         if (stopped) return
         const older = batch.filter((bar) => bar.time < firstChartTime)
         if (older.length) {
+          advanced = true
           // Read the current series after fetching so live candle updates are retained.
           const range = chart.timeScale().getVisibleLogicalRange()
           const current = candles.data()
           candles.setData([...older.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })), ...current])
           firstChartTime = older[0].time
+          analysisBars = [...new Map([...older, ...analysisBars].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-6000)
+          rebuildLevels(); refreshInsights()
           if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length })
         }
         historyEnded = batch.length < 1000 || older.length === 0
@@ -217,6 +224,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
         // Scrolling left again retries failed history requests.
       } finally {
         loadingOlder = false
+        if (advanced && !stopped && visible.current && !historyEnded && analysisBars.length < 2200) void loadOlder()
       }
     }
     const handleVisibleRange = () => {
@@ -225,7 +233,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRange)
     const duration = frame === '1W' ? 604800 : frame === '1D' ? 86400 : frame.endsWith('H') ? Number.parseInt(frame) * 3600 : Number.parseInt(frame) * 60
-    setDrawingApi({ chart, candles, duration, bars: () => analysisBars, identity: `${symbol}-${frame}-${day}-${retry}` })
+    setDrawingApi({ chart, candles, duration, bars: () => analysisBars, active: () => !stopped, identity: `${symbol}-${frame}-${day}-${retry}` })
     lines.current = []
     const startSocket = () => {
       if (stopped) return
@@ -263,32 +271,18 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
     }
     const load = async () => {
       setError(false)
+      setLoading(true)
 
       try {
-        const cutoff = dayStart()
-        let end = cutoff - 1
-        let history: Bar[] = []
-        for (let page = 0; page < 5; page++) {
-          const batch = await fetchBars(symbol, frame, controller.signal, end)
-          history = [...batch, ...history]
-          if (batch.length < 1000) { historyEnded = true; break }
-          end = batch[0].time * 1000 - 1
-        }
-        // A weekly/daily bar returned before midnight may still be forming.
-        const duration = frame === '1W' ? 604800 : frame === '1D' ? 86400 : frame.endsWith('H') ? Number.parseInt(frame) * 3600 : Number.parseInt(frame) * 60
-        history = history.filter((bar) => (bar.time + duration) * 1000 <= cutoff)
-        let recent = await fetchBars(symbol, frame, controller.signal)
-        if (recent.length === 1000 && recent[0].time * 1000 > cutoff) {
-          const earlier = await fetchBars(symbol, frame, controller.signal, recent[0].time * 1000 - 1)
-          recent = [...earlier, ...recent]
-        }
+        const recent = await fetchBars(symbol, frame, controller.signal, undefined, 499)
         if (stopped) return
-        const all = [...new Map([...history, ...recent].map((bar) => [bar.time, bar])).values()].sort((a, b) => a.time - b.time)
+        const all = [...new Map(recent.map((bar) => [bar.time, bar])).values()].sort((a, b) => a.time - b.time)
         if (!all.length) throw new Error('No candles')
         const minMove = 10 ** Math.floor(Math.log10(Math.max(all[all.length - 1].close * 0.00001, 1e-8)))
         const priceFormat = { type: 'price' as const, precision: Math.max(0, -Math.round(Math.log10(minMove))), minMove }
         candles.applyOptions({ priceFormat })
         candles.setData(all.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })))
+        setLoading(false)
         onPrice(symbol, all[all.length - 1].close)
         livePrice = all[all.length - 1].close
         lastTime = all[all.length - 1].time
@@ -308,12 +302,13 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
           unavailableFrames = results.flatMap((result, i) => result.status === 'rejected' ? [frameDurations[i].frame] : [])
           refreshInsights()
         })
-        const count = Math.min(all.length, frame === '5m' ? 2200 : 500)
-        chart.timeScale().setVisibleLogicalRange({ from: all.length - count, to: all.length + 12 })
+        const count = Math.min(all.length, 180)
+        chart.timeScale().setVisibleLogicalRange({ from: all.length - count, to: all.length + 5 })
 
         startSocket()
+        if (visible.current && analysisBars.length < 2200) void loadOlder()
       } catch {
-        if (!stopped) setError(true)
+        if (!stopped) { setError(true); setLoading(false) }
       }
     }
     void load()
@@ -340,6 +335,9 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId }: { symbol: 
       <div className="timeframe-actions"><button type="button" onClick={() => setVisibleFrames(defaultTimeframes)}>Відновити всі</button><button type="button" onClick={() => { setEditingFrames(false); timeframeButton.current?.focus() }}>Готово</button></div>
     </div>}
     <div className="local-chart" ref={container} />
+    {loading && <span className="chart-loading" role="status">Завантаження графіка…</span>}
+    <button className="market-data-toggle" aria-expanded={showMarketData} onClick={() => setShowMarketData((v) => !v)}>Ринкові дані</button>
+    {showMarketData && drawingApi?.identity === identity && <MarketAnalytics key={`market-${identity}`} symbol={symbol} frame={frame} api={drawingApi} onClose={() => setShowMarketData(false)} />}
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
     {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusId={focusId} />}

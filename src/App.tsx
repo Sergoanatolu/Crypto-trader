@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Search, Star } from 'lucide-react'
 import { BreakoutScanner } from './BreakoutScanner'
 import { inScannerMode } from './analysis/scannerSettings'
@@ -9,6 +9,11 @@ import { formatPrice } from './prices'
 import './App.css'
 import { useSavedState } from './useSavedState'
 import { decodeFavorites, defaultFavorites } from './savedChartState'
+import { MarketOverview } from './ScannerExtras'
+const BacktestPanel = lazy(() => import('./TerminalPanels').then((module) => ({ default: module.BacktestPanel })))
+const JournalPanel = lazy(() => import('./TerminalPanels').then((module) => ({ default: module.JournalPanel })))
+const MultiChart = lazy(() => import('./TerminalPanels').then((module) => ({ default: module.MultiChart })))
+import { LiquidityPanel } from './LiquidityPanel'
 
 type Market = { symbol: string; name: string; price: string; change: number; quoteVolume?: number; pulse?: number; direction?: 'up' | 'down' }
 function App() {
@@ -23,6 +28,9 @@ function App() {
   const [marketError, setMarketError] = useState('')
   const [connection, setConnection] = useState('Connecting')
   const [marketScroll, setMarketScroll] = useState(0)
+  const [tab, setTab] = useState('Scanner')
+  const activeMarket = marketData.find((m) => m.symbol === selected)
+  const activePrice = activeMarket?.price
   const handleRows = useCallback((rows: ScanRow[]) => setScanRows(rows), [])
   const handleSetup = (row: ScanRow) => { setSelected(row.symbol); setChartSetup(row) }
 
@@ -46,7 +54,7 @@ function App() {
         const tickerMap = new Map(tickers.map((ticker) => [ticker.symbol, ticker]))
         const liveMarkets = info.symbols.filter((item) => item.quoteAsset === 'USDT' && item.contractType === 'PERPETUAL' && item.status === 'TRADING' && tickerMap.has(item.symbol) && Number(tickerMap.get(item.symbol)?.lastPrice) > 0 && Number.isFinite(Number(tickerMap.get(item.symbol)?.quoteVolume))).map((item) => {
           const ticker = tickerMap.get(item.symbol)
-          return { symbol: item.symbol, name: item.baseAsset, quoteVolume: Number(ticker?.quoteVolume ?? 0), price: Number(ticker?.lastPrice ?? 0).toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker?.priceChangePercent ?? 0) }
+          return { symbol: item.symbol, name: item.baseAsset, pulse: Date.now(), quoteVolume: Number(ticker?.quoteVolume ?? 0), price: Number(ticker?.lastPrice ?? 0).toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker?.priceChangePercent ?? 0) }
         })
         if (!liveMarkets.length) throw new Error('No valid perpetual market data')
         if (!stopped) { setMarketData(liveMarkets); setMarketError(''); timer = setTimeout(() => { void loadMarkets() }, 600000) }
@@ -87,7 +95,7 @@ function App() {
   const filteredMarkets = useMemo(() => marketData.map((market) => ({ ...market, favorite: favorites.includes(market.symbol) })).map((market) => market.symbol === selected && chartQuote?.symbol === selected
     ? { ...market, price: formatPrice(chartQuote.price), pulse: chartQuote.pulse, direction: chartQuote.direction }
     : market).filter((market) => mode !== 'Favorites' || market.favorite).filter((market) => `${market.symbol} ${market.name}`.toLowerCase().includes(query.toLowerCase())).sort((first, second) => Number(second.favorite) - Number(first.favorite)), [marketData, query, selected, chartQuote, favorites, mode])
-  const scanMarkets = useMemo(() => marketData.map((m) => ({ symbol: m.symbol, quoteVolume: m.quoteVolume ?? 0, change: m.change, price: Number(m.price.replace(/,/g, '')) })), [marketData])
+  const scanMarkets = useMemo(() => marketData.map((m) => ({ symbol: m.symbol, quoteVolume: m.quoteVolume ?? 0, change: m.change, price: Number(m.price.replace(/,/g, '')), observedAt: m.pulse })), [marketData])
   const toggleFavorite = (symbol: string) => setFavorites((current) => current.includes(symbol) ? current.filter((item) => item !== symbol) : [...current, symbol])
   const marketRowHeight = 55
   const marketStart = Math.min(Math.max(0, filteredMarkets.length - 1), Math.max(0, Math.floor(marketScroll / marketRowHeight) - 3))
@@ -106,8 +114,16 @@ function App() {
   }, [filteredMarkets, selected])
 
   return (
-    <main className="app-shell">
-      <section className="workspace">
+    <main className="app-shell terminal-host">
+      <nav className="terminal-nav" aria-label="Розділи термінала">{[['Scanner', 'Сканер'], ['Heatmap', 'Ліквідність'], ['Multi Chart', 'Мультиграфік'], ['Backtest', 'Бектест'], ['Journal', 'Журнал'], ['Alerts', 'Сповіщення']].map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}{tab !== 'Scanner' && <select aria-label="Активна монета" value={selected} onChange={(e) => setSelected(e.target.value)}>{[...new Set([selected, ...marketData.map((m) => m.symbol)])].map((s) => <option key={s}>{s}</option>)}</select>}</nav>
+      <MarketOverview markets={scanMarkets} rows={scanRows} />
+      <Suspense fallback={<div className="terminal-panel">Завантаження панелі…</div>}>
+      {tab === 'Heatmap' && <LiquidityPanel key={selected} symbol={selected} />}
+      {tab === 'Multi Chart' && <MultiChart markets={scanMarkets} symbol={selected} />}
+      {tab === 'Backtest' && <BacktestPanel key={selected} symbol={selected} />}
+      {(tab === 'Journal' || tab === 'Alerts') && <JournalPanel symbol={selected} price={activePrice ? Number(activePrice.replace(/,/g, '')) : null} priceAt={activeMarket?.pulse} alertsOnly={tab === 'Alerts'} />}
+      </Suspense>
+      <section className="workspace" hidden={tab !== 'Scanner'}>
         <aside className="sidebar">
           <div className="side-title"><h1>Futures</h1></div>
           <button className="open-scanner" aria-pressed={scannerOpen} onClick={() => setScannerOpen((v) => !v)}>Сканер пробоїв {scannerOpen ? '▴' : '▾'}</button>
@@ -116,6 +132,7 @@ function App() {
             <button aria-pressed={mode === 'Favorites'} onClick={() => setMode('Favorites')}>Обрані</button>
             <select aria-label="Ситуації сканера" value={['All', 'Favorites'].includes(mode) ? '' : mode} onChange={(event) => { if (event.target.value) { setMode(event.target.value as ScannerMode); setScannerOpen(true) } else setMode('All') }}>
               <option value="">Ситуації…</option>
+              <option value="Top Setups">Найкращі сетапи</option>
               <option value="Near Level">Біля рівня</option>
               <option value="Compression">Підтиснення</option>
               <option value="Consolidation">Консолідація</option>

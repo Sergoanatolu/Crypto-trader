@@ -1,8 +1,10 @@
+import { mockWorkerSockets } from './workerSockets'
 import { test, expect, type BrowserContext } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { analysisConfig } from '../../src/analysis/config'
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/btcusdt-5m.json', import.meta.url), 'utf8'))
 async function markets(context: BrowserContext, count = 2, rateLimit = false) {
+  await mockWorkerSockets(context)
   const symbols = ['BTCUSDT', 'ETHUSDT', ...Array.from({ length: Math.max(0, count - 2) }, (_, i) => `TEST${i}USDT`)]
   await context.routeWebSocket(/fstream\.binance\.com/, () => {})
   await context.route('https://fapi.binance.com/**', async (route) => {

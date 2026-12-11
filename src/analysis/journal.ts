@@ -1,0 +1,53 @@
+import type { ScanRow, Setup, Status } from './types.ts'
+import type { AnalysisConfig } from './config.ts'
+import { runtimeConfig, signalKey } from './runtime.ts'
+export type SignalSnapshot = { id: string; version: string; configId: string; config: AnalysisConfig; detectedAt: number; observedAt: number; setup: Setup; market: { quoteVolume: number | null; change: number | null; observedAt: number | null }; availableFactors: number }
+export type SignalEvent = { id: string; snapshotId: string; time: number; observedAt: number; from: Status | null; to: Status; reason: string; decision: Setup }
+function canonical(value: unknown): string { if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`; if (value && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`; return JSON.stringify(value) }
+export function configHash(value: unknown) { let hash = 2166136261; for (const char of canonical(value)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619); return (hash >>> 0).toString(16) }
+const reasons: Record<Status, string> = { FORMING: 'Формація знайдена', APPROACHING: 'Ціна наблизилась до межі', COMPRESSION: 'Геометрія та оцінка підтиснення відповідають порогу', CONSOLIDATION: 'Ціна в підтвердженому діапазоні', READY: 'Досягнуто налаштований поріг якості', BREAKOUT: 'Закриття за межею з ATR-буфером', CONFIRMED: 'Послідовні закриття та обсяг відповідають умовам', RETEST: 'Окремий повторний тест після пробою', FALSE_BREAKOUT: 'Повернення за первинну межу', INVALIDATED: 'Формація втратила валідність або актуальність' }
+export class SignalLedger {
+  private states = new Map<string, Status>()
+  ingest(rows: (Setup | ScanRow)[], config: AnalysisConfig, observedAt = Date.now()) {
+    const snapshots: SignalSnapshot[] = [], events: SignalEvent[] = [], configId = configHash(config)
+    for (const row of rows) {
+      if (!row.confirmed) continue
+      const id = `${runtimeConfig.version}:${configId}:${signalKey(row)}`, from = this.states.get(id) ?? null
+      if (from === row.status) continue
+      if (from === null) snapshots.push(structuredClone({ id, version: runtimeConfig.version, configId, config, detectedAt: row.updatedAt, observedAt, setup: row, market: { quoteVolume: 'quoteVolume' in row ? row.quoteVolume : null, change: 'change' in row ? row.change : null, observedAt: 'marketObservedAt' in row ? row.marketObservedAt ?? null : null }, availableFactors: row.factors.filter((f) => f.value !== null).reduce((s, f) => s + f.weight, 0) }))
+      events.push({ id: `${id}:${row.updatedAt}:${row.status}`, snapshotId: id, time: row.updatedAt, observedAt, from, to: row.status, reason: reasons[row.status], decision: structuredClone(row) })
+      this.states.set(id, row.status)
+    }
+    return { snapshots, events }
+  }
+}
+export type JournalNote = { id: string; time: number; symbol: string; text: string; paper?: { positionId: string; direction: 'LONG' | 'SHORT'; entry: number; size: number; exit: number | null; pnl: number | null; feeBps: number; slippageBps: number } }
+const stores = ['signals', 'events', 'notes', 'outcomes', 'backtests'] as const
+type Store = typeof stores[number]
+let database: Promise<IDBDatabase> | undefined
+function openDatabase() {
+  database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('breakout-terminal', runtimeConfig.journalVersion)
+    request.onupgradeneeded = () => { for (const name of stores) { const store = request.result.objectStoreNames.contains(name) ? request.transaction!.objectStore(name) : request.result.createObjectStore(name, { keyPath: 'id' }); if (!store.indexNames.contains('recordedAt')) store.createIndex('recordedAt', name === 'notes' || name === 'backtests' ? 'time' : name === 'outcomes' ? 'through' : 'observedAt') } }
+    request.onsuccess = () => { request.result.onversionchange = () => { request.result.close(); database = undefined }; resolve(request.result) }; request.onerror = () => { database = undefined; reject(request.error) }
+    request.onblocked = () => { database = undefined; reject(new Error('Журнал заблокований іншою вкладкою')) }
+  })
+  return database
+}
+export async function appendRecords<T extends { id: string }>(store: Store, rows: T[]) {
+  if (!rows.length) return
+  const db = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite')
+    for (const row of rows) {
+      const request = tx.objectStore(store).add(row)
+      request.onerror = (event) => { if (request.error?.name === 'ConstraintError') { event.preventDefault(); event.stopPropagation() } }
+    }
+    tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error)
+  })
+  window.dispatchEvent(new Event('breakout-journal-updated'))
+}
+export async function readRecords<T>(store: Store, limit = 1000): Promise<T[]> {
+  const db = await openDatabase()
+  return new Promise((resolve, reject) => { const request = db.transaction(store).objectStore(store).index('recordedAt').openCursor(null, 'prev'), rows: T[] = []; request.onsuccess = () => { const cursor = request.result; if (!cursor || rows.length >= limit) { resolve(rows); return } rows.push(cursor.value); cursor.continue() }; request.onerror = () => reject(request.error) })
+}

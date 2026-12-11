@@ -1,5 +1,15 @@
 export const scanFrames = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D']
+export const modelConfig = {
+  regime: { fastBars: 20, slowBars: 60, thresholdPct: 0.2 },
+  liveFacts: { analyticsTTL: 60000, bookTTL: 10000, referenceBandPct: 0.1, notionalScale: 1000000, relativeStrengthScalePct: 2, oiScalePer5m: 0.1, cvdWeight: 70, oiWeight: 30 },
+  levelQuality: { touches: 30, reactions: 25, volume: 15, recency: 15, duration: 15, touchScale: 4, reactionScaleATR: 2, volumeScale: 2, durationBars: 80 },
+  trendQuality: { touches: 50, duration: 20, geometry: 20, recency: 10, touchScale: 4, durationBars: 100, lookback: 160, maxPivots: 16, minSpan: 10, maxAge: 60 },
+  patterns: { flatSlope: 0.025, contraction: 0.85, minWidthATR: 0.2, maxExpansion: 1.6, parallelSlopeDelta: 0.04, impulseATR: 5, impulseBars: 20 },
+  compression: { directional: 25, touches: 15, pullbacks: 15, atr: 10, bands: 10, range: 10, approach: 10, volume: 5, pullbackRatio: 0.8, atrRatio: 0.85, bandRatio: 0.8, rangeRatio: 0.8, volumeRatio: 0.9, minStepATR: 0.05, minApproachATR: 0.5, nondirectionalCap: 40 },
+  consolidation: { fitFraction: 0.75, minContained: 0.75, maxDrift: 0.7, atrRatio: 0.9 },
+}
 export const analysisConfig = {
+  model: modelConfig,
   history: 499, minHistory: 60, atrPeriod: 14, pivotRadius: 3,
   zoneATR: 0.35, independentBars: 4, reactionATR: 0.8,
   breakATR: 0.25, confirmCloses: 2, confirmRVOL: 1.2,
@@ -8,10 +18,11 @@ export const analysisConfig = {
   maxTrendViolations: 0.12, compressionWindow: 40,
   consolidationWindow: 40, minConsolidationBars: 20, maxRangeATR: 7,
   readyScore: 65, compressionThreshold: 60,
-  weights: { level: 25, compression: 25, distance: 15, volume: 15, volatility: 10, confluence: 10 },
-  requestSpacingMs: 800, cyclePauseMs: 15000, staleMs: 180000,
+  weights: { level: 25, compression: 25, distance: 15, volume: 15, volatility: 10, confluence: 10, liquidity: 10, freeSpace: 10, marketContext: 5, flow: 5 },
+  requestSpacingMs: 150, cyclePauseMs: 15000, staleMs: 180000,
 }
 export type AnalysisConfig = typeof analysisConfig
+export const extraFactorLabels: Record<string, string> = { liquidity: 'Ліквідність', freeSpace: 'Вільний простір', marketContext: 'Ринковий контекст', flow: 'OI / CVD' }
 export const factorLabels: Record<string, string> = { level: 'Якість рівня', compression: 'Підтиснення', distance: 'Відстань', volume: 'Динаміка обсягу', volatility: 'Стиснення ATR', confluence: 'Старший таймфрейм' }
 export function frameSeconds(frame: string) {
   const unit = frame.slice(-1).toLowerCase()
