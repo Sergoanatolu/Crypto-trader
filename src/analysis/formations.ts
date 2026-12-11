@@ -1,4 +1,5 @@
 import type { Bar } from '../levels.ts'
+import { edgeAt } from './hunter.ts'
 import type { Compression, Consolidation, Pattern, Pivot, Trend, Zone } from './types.ts'
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
 import { bandWidth, clamp, mean, median } from './math.ts'
@@ -142,7 +143,22 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   // A quiet market alone is not directional compression.
   if (!rising || !contractingPullbacks || level.touches < 2 || level.distanceATR > cfg.nearATR * 2) score = Math.min(score, cc.nondirectionalCap)
   if (gaps.length >= 2 && gaps.at(-1)! < gaps[0]) reasons.push('Shorter contact intervals')
-  return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction: sign > 0 ? 'LONG' : 'SHORT', start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons }
+  const direction = sign > 0 ? 'LONG' : 'SHORT'
+  // Use the same scale for all pullbacks so shrinking ATR is not counted as
+  // evidence about the size of each reaction.
+  const contacts = (level.touchTimes ?? []).filter((time) => time >= recent[0].time)
+  const pullbacks = contacts.flatMap((time, i) => {
+    const limit = contacts[i + 1] ?? Infinity
+    const distances = opposite.filter((pivot) => pivot.time > time && pivot.time < limit)
+      .map((pivot) => sign * (edgeAt(level, direction, pivot.time) - pivot.price) / a)
+      .filter((distance) => distance > 0)
+    return distances.length ? [Math.max(...distances)] : []
+  })
+  const recentStart = recent.at(-6)!
+  const recentEnd = recent.at(-1)!
+  const drift = sign * (recentEnd.close - recentStart.close - (edgeAt(level, direction, recentEnd.time) - edgeAt(level, direction, recentStart.time))) / a
+  return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
+    evidence: { pullbacks, rangeRatio, approachATR: drift } }
 }
 
 export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults): Consolidation | null {

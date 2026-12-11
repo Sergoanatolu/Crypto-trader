@@ -1,7 +1,6 @@
 import type { Setup } from './analysis/types'
 import { TechnicalOverlay } from './TechnicalOverlay'
 import { ChartRuler } from './ChartRuler'
-import { MarketAnalytics } from './MarketAnalytics'
 import { fetchBars } from './marketBars'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
 import { findStructureLevels } from './structureLevels'
@@ -79,7 +78,6 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     }
   }
   const [drawingApi, setDrawingApi] = useState<(DrawingChart & { identity: string }) | null>(null)
-  const [showMarketData, setShowMarketData] = useState(false)
   const [visibleFrames, setVisibleFrames, timeframeStorageError] = useSavedState('vanta-timeframes-v1', defaultTimeframes, decodeTimeframes)
   const [frame, setFrame] = useState(() => initialFrame ?? (visibleFrames.includes('5m') ? '5m' : visibleFrames[0]))
   const [editingFrames, setEditingFrames] = useState(false)
@@ -353,9 +351,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     </div>}
     <div className="local-chart" ref={container} />
     {loading && <span className="chart-loading" role="status">Завантаження графіка…</span>}
-    <button className="market-data-toggle" aria-expanded={showMarketData} onClick={() => setShowMarketData((v) => !v)}>Ринкові дані</button>
     {hunter && <span className="hunter-rvol">Volume / RVOL {displayRVOL?.toFixed(2) ?? 'N/A'}</span>}
-    {showMarketData && drawingApi?.identity === identity && <MarketAnalytics key={`market-${identity}`} symbol={symbol} frame={frame} api={drawingApi} onClose={() => setShowMarketData(false)} />}
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
     {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} />}

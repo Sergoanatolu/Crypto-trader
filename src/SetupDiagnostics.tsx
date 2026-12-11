@@ -1,5 +1,6 @@
 import type { ScanRow, Setup } from './analysis/types'
 import { formatPrice } from './prices'
+import { isPreBreakout } from './analysis/hunter'
 
 const fmt = (n?: number | null) => n == null || !Number.isFinite(n) ? 'N/A' : n.toFixed(2)
 const price = (n?: number | null) => n == null || !Number.isFinite(n) ? 'N/A' : formatPrice(n)
@@ -9,6 +10,7 @@ const qualityLabels: Record<string, string> = {
   stability: 'Стабільність ліквідності', duration: 'Тривалість',
   level: 'Якість рівня', structure: 'Структура', distance: 'Близькість', freeSpace: 'Вільний простір',
   closedCloses: 'Закриття за межею',
+  penetration: 'Глибина першого закриття за межею', hold: 'Частка закриттів за межею',
   compression: 'Підтиснення / діапазон', proximity: 'Близькість', approach: 'Динаміка наближення',
   contraction: 'Стиснення волатильності', flow: 'Обсяг / потік',
 }
@@ -24,6 +26,10 @@ const riskLabels: Record<string, string> = {
   touches: 'Мало незалежних дотиків', 'out-of-range': 'Ціна за межами допустимої відстані',
   geometry: 'Недостатня точність похилої межі', readiness: 'Готовність нижча за поріг',
   liquidity: 'Недостатня або недоступна видима ліквідність',
+  pullbacks: 'Відкати між незалежними дотиками не скорочуються',
+  'expanding-volatility': 'Немає стиснення волатильності',
+  'not-approaching': 'Ціна не наближається стабільно',
+  impulse: 'Підхід одним імпульсом без послідовного підтиснення',
 }
 
 export function SetupDiagnostics({ setup }: { setup: Setup }) {
@@ -32,7 +38,7 @@ export function SetupDiagnostics({ setup }: { setup: Setup }) {
   const rejections = row.rejected ?? setup.riskReasons ?? []
   const scores = setup.level.breakTime !== null || !setup.confirmed ? setup.confirmationFactors : setup.readinessFactors
   return <div className="setup-diagnostics">
-    <p><b>Оцінка до пробою {fmt(setup.setupScore ?? setup.qualityScore)}/100</b><br />
+    <p><b>Оцінка до пробою {fmt(isPreBreakout(setup) ? (row.radar?.score ?? (!row.dataQuality ? setup.setupScore : undefined)) : undefined)}/100</b><br />
       Підтвердження пробою {fmt(setup.confirmationScore)}/100<br />
       Якість даних {row.dataQuality === 'repairing' ? 'Відновлення' : row.dataQuality === 'closed' ? 'Закриті свічки' : row.dataQuality === 'live' ? 'Попередня ціна потоку' : 'N/A'}<br />
       Перше виявлення {new Date((setup.firstDetectedAt ?? setup.updatedAt) * 1000).toLocaleString('uk-UA')}

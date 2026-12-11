@@ -7,14 +7,14 @@ export type Zone = {
   id: string; price: number; low: number; high: number; kind: 'high' | 'low'; originalKind: 'high' | 'low';
   createdAt: number; anchorTime: number; lastTouch: number; touches: number; reactions: number;
   volumeRatio: number; score: number; status: Status; roleReversed: boolean;
-  breakTime: number | null; confirmedAt: number | null; distancePct: number; distanceATR: number; frame: string;
+  breakTime: number | null; confirmedAt: number | null; retestAt?: number; distancePct: number; distanceATR: number; frame: string;
   qualityFactors?: Factor[]; qualityCoverage?: number; touchTimes?: number[];
   projection?: { at: number; perSecond: number; until: number; geometry: number };
-  confirmation?: { closes: number; rvol: number | null };
+  confirmation?: { closes: number; rvol: number | null; penetrationATR?: number; preserved?: number; samples?: number };
 }
 export type Trend = { id: string; kind: 'high' | 'low'; from: number; to: number; availableAt?: number; startPrice: number; endPrice: number; slope: number; normalizedSlope: number; geometry?: number; reaction?: number; volumeQuality?: number; touchTimes?: number[]; ageBars?: number; touches: number; violations: number; score: number }
 export type Pattern = { type: string; direction: Direction | null; start: number; end: number; upper: [number, number]; lower: [number, number]; score: number }
-export type Compression = { score: number; direction: Direction; start: number; end: number; low: number; high: number; duration: number; atrRatio: number; bbRatio: number; volumeRatio: number; approachATR: number; reasons: string[]; factors?: Factor[]; anchors?: { time: number; price: number }[] }
+export type Compression = { score: number; direction: Direction; start: number; end: number; low: number; high: number; duration: number; atrRatio: number; bbRatio: number; volumeRatio: number; approachATR: number; reasons: string[]; factors?: Factor[]; anchors?: { time: number; price: number }[]; evidence?: { pullbacks: number[]; rangeRatio: number; approachATR: number } }
 export type Consolidation = { low: number; high: number; start: number; end: number; bars: number; minutes: number; widthPct: number; widthATR: number; contained?: number; highTimes?: number[]; lowTimes?: number[]; touchesHigh: number; touchesLow: number; position: number; score: number; status: Status }
 export type Factor = { name: string; value: number | null; weight: number; contribution: number }
 export type Setup = { relatedFrames?: string[]; boundaryType?: import("./hunter.ts").BoundaryType; readinessFactors?: Factor[]; confirmationFactors?: Factor[]; eventAt?: number; observedAt?: number; strategy?: Strategy; setupScore?: number; firstDetectedAt?: number; riskReasons?: string[]; structure?: Compression | null; id: string; symbol: string; frame: string; direction: Direction; formation: string; status: Status; level: Zone; levelScore: number; compressionScore: number; consolidationScore: number; breakoutScore: number; factors: Factor[]; rvol: number | null; volatilityPct: number; confirmed: boolean; signalTime: number; updatedAt: number; price: number; confluence: boolean | null; marketFacts?: import('../market/facts.ts').LiveFacts; coveragePct?: number; qualityScore?: number; confirmationScore?: number; scenario?: ReturnType<typeof import('./context.ts').scenario> }

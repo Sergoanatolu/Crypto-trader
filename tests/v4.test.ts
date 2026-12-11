@@ -76,7 +76,7 @@ test('READY is strict, needs known space and is never produced by stale or parti
     checkedAt: 2000, freshUntil: 2500, price: 100, confirmed: true, rvol: null,
   } as ScanRow, hunterDefaults)
   assert.deepEqual(readyReasons(row, hunterDefaults, { volume: row.quoteVolume, current: true }), [])
-  assert.equal(qualifies(row, hunterDefaults, 2200), 'READY')
+  assert.equal(qualifies(row, hunterDefaults, 2200), 'NEAR LEVEL')
   assert.equal(qualifies({ ...row, livePrice: 101 }, hunterDefaults, 2200), null)
   assert.equal(qualifies({ ...row, dataQuality: 'repairing' }, hunterDefaults, 2200), null)
   assert.equal(qualifies(row, hunterDefaults, 2501), null)

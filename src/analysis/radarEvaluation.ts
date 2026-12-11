@@ -2,7 +2,7 @@ import type { Bar } from '../levels.ts'
 import { analysisConfig, frameSeconds, type AnalysisConfig } from './config.ts'
 import { analyzeMarket } from './engine.ts'
 import { applyHunter, edgeAt, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
-import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, radarDefaults, type RadarPolicy } from './preBreakout.ts'
+import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
 import type { AnalysisInput, ScanRow } from './types.ts'
 
 export const horizons = [1, 3, 5, 10, 15, 30]
@@ -101,6 +101,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
     if (!warningSets[version].has(id)) warningSets[version].set(id,
       { id, at, score, stage, direction: row.direction, boundary: row.boundaryType ?? 'horizontal' })
   }
+  const beforeActivation = new Set<string>()
   let base = 0, candidates: ScanRow[] = [], knownFrom = 0
   let previous: { symbol: string; source: 'replay'; at: number; price: number } | undefined
   for (const [index, bar] of minutes.entries()) {
@@ -125,6 +126,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         const id = episodeId(row)
         if (references.has(id) || excluded.has(id) || row.levelScore < hunter.minNearQuality) return false
         if (crossedInBars(row, closed, step)) { excluded.add(id); return false }
+        if (!beforeActivation.has(id) && priorImpulse(row, closed, step)) beforeActivation.add(id)
         return true
       })
       knownFrom ||= cutoff
@@ -141,6 +143,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         continue
       }
       for (const [version, monitor] of monitors.entries()) {
+        if (beforeActivation.has(id)) continue
         const result = monitor.observe(row, event, previous, at, hunter, policies[version])
         if (result?.visible && isWarning(result.observation.stage)) {
           record(version + 1, row, at, result.observation.score, result.observation.stage)

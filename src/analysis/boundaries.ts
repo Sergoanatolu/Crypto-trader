@@ -12,6 +12,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
   let breakIndex = -1, closes = 0, breakTime: number | null = null, confirmedAt: number | null = null
   let status: Zone['status'] = 'APPROACHING'
   let departed = false, confirmation: Zone['confirmation']
+  let samples = 0, preserved = 0, penetrationATR = 0, retestAt: number | undefined
   for (let i = Math.max(1, bars.length - cfg.model.lifecycle.activeBars); i < bars.length; i++) {
     const bar = bars[i], at = bar.time + step, previous = bars[i - 1]
     if (bar.time < zone.createdAt || at > (zone.projection?.until ?? Infinity)) continue
@@ -21,6 +22,7 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
       breakIndex = i
       breakTime = at
       status = 'BREAKOUT'
+      penetrationATR = distance / atr[i]
     }
     const inner = direction === 'LONG' ? edge - (zone.high - zone.low) : edge + (zone.high - zone.low)
     if (i > breakIndex && sign * (bar.close - inner) < 0) {
@@ -28,26 +30,31 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
       break
     }
     const buffered = distance > Math.max(atr[i] * cfg.breakATR, minBuffer)
+    samples++
+    if (distance > 0) preserved++
     if (confirmedAt === null) {
       closes = buffered ? closes + 1 : 0
       const baseline = i >= 20 ? mean(bars.slice(i - 20, i).map((item) => item.volume)) : 0
       const rvol = baseline > 0 ? bar.volume / baseline : null
-      confirmation = { closes, rvol }
+      confirmation = { closes, rvol, penetrationATR, samples, preserved }
       if (closes >= cfg.confirmCloses && rvol !== null && rvol >= cfg.confirmRVOL) {
         confirmedAt = at
         status = 'CONFIRMED'
       }
     } else if (departed && (direction === 'LONG' ? bar.low <= edge : bar.high >= edge)) {
       status = 'RETEST'
+      retestAt = at
+      departed = false
     } else if (status === 'RETEST' && buffered) {
       status = 'CONFIRMED'
     }
     if (confirmedAt !== null && (direction === 'LONG' ? bar.low > edge : bar.high < edge)) departed = true
+    if (confirmation) { confirmation.samples = samples; confirmation.preserved = preserved }
   }
   const time = bars.at(-1)!.time + step
   const edge = edgeAt(zone, direction, time)
   const price = bars.at(-1)!.close
-  return { ...zone, status, breakTime, confirmedAt, confirmation, distancePct: Math.abs(price - edge) / price * 100,
+  return { ...zone, status, breakTime, confirmedAt, retestAt, confirmation, distancePct: Math.abs(price - edge) / price * 100,
     distanceATR: Math.abs(price - edge) / (atr.at(-1) || 1) }
 }
 

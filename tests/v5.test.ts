@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { ScanRow } from '../src/analysis/types.ts'
-import { hunterDefaults, qualifies } from '../src/analysis/hunter.ts'
-import { boundaryDistance, crossedInBars, decodeRadar, episodeId, monitorCadence, PreBreakoutMonitor, radarDefaults } from '../src/analysis/preBreakout.ts'
+import { grade, hunterDefaults, qualifies } from '../src/analysis/hunter.ts'
+import { boundaryDistance, closedRadarStatus, crossedInBars, decodeRadar, episodeId, monitorCadence, PreBreakoutMonitor, priorImpulse, radarDefaults } from '../src/analysis/preBreakout.ts'
 import { leadInterval } from '../src/analysis/radarEvaluation.ts'
 import { summarizeRadar } from '../src/analysis/radarJournal.ts'
 
@@ -13,10 +13,12 @@ const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => ({
   formation: 'horizontal', boundaryType: 'horizontal', status: 'WATCHING', volatilityPct: 0.55,
   levelScore: 98, compressionScore: 98, consolidationScore: 0, breakoutScore: 0, factors: [], rvol: 2,
   structure: { score: 98, direction, start: time / 1000 - 12000, end: time / 1000, low: 98, high: 101,
-    duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [] },
+    duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [],
+    evidence: { pullbacks: [2.8, 1.6, 0.7], rangeRatio: 0.7, approachATR: 0.8 } },
   confirmed: true, signalTime: time / 1000, updatedAt: time / 1000, confluence: null, quoteVolume: 100000000,
   change: 0, checkedAt: time, freshUntil: time + 300000, tickSize: 0.1,
-  level: { id: direction, price: 100, low: 99.75, high: 100.25, kind: direction === 'LONG' ? 'high' : 'low',
+  level: { id: direction, price: direction === 'LONG' ? 100.17 : 99.83, low: direction === 'LONG' ? 100.09 : 99.75,
+    high: direction === 'LONG' ? 100.25 : 99.91, kind: direction === 'LONG' ? 'high' : 'low',
     originalKind: direction === 'LONG' ? 'high' : 'low', createdAt: time / 1000, anchorTime: time / 1000 - 900,
     lastTouch: time / 1000 - 300, touches: 4, reactions: 4, volumeRatio: 1, score: 98, status: 'WATCHING',
     roleReversed: false, breakTime: null, confirmedAt: null, distancePct: 0.4, distanceATR: 0.8, frame: '5m' },
@@ -124,4 +126,58 @@ test('lead journal records separate display and detection times, and censors unf
   assert.equal(out.shown.medianMin, 1)
   assert.equal(out.shown.horizons[1].censored, 1)
   assert.equal(out.algorithm.horizons[1].matched, 1)
+})
+
+for (const direction of ['LONG', 'SHORT'] as const) test(`early ${direction} excludes the far half of the zone and a refitted impulse`, () => {
+  const row = candidate(direction)
+  const sign = direction === 'LONG' ? 1 : -1
+  const edge = direction === 'LONG' ? row.level.high : row.level.low
+  const moment = quote(edge - sign * 0.03, 1000)
+  const monitor = new PreBreakoutMonitor()
+  assert.equal(monitor.observe(row, moment, undefined, moment.at, settings, radarDefaults)!.observation.stage, 'APPROACHING')
+  const spike = { time: time / 1000 - 300, open: edge - sign, close: edge + sign * 0.6,
+    low: edge - 1, high: edge + 1, volume: 200 }
+  const crossing = priorImpulse(row, [spike], 300)!
+  assert.equal(crossing.through, time)
+  monitor.cross(episodeId(row), crossing.through, crossing.from, moment.at + 60000)
+  const returnPrice = quote(edge - sign * 0.17, 2000)
+  assert.equal(monitor.observe(row, returnPrice, undefined, returnPrice.at, settings, radarDefaults)!.visible, false)
+  const retest = { ...row, status: 'RETEST' as const }
+  assert.equal(qualifies(retest, settings, time), 'RETEST')
+  assert.equal(monitor.observe(retest, returnPrice, undefined, returnPrice.at, settings, radarDefaults), null)
+})
+
+test('expanding and noncontracting reactions fail despite proximity; score responds to different real inputs', () => {
+  const row = candidate()
+  const mark = quote(100.11, 1000)
+  const second = quote(100.14, 1000)
+  const observe = (item: ScanRow, event = mark) => new PreBreakoutMonitor().observe(item, event, undefined, event.at, settings, radarDefaults)!.observation
+  const ready = observe(row)
+  const closer = observe(row, second)
+  assert.equal(ready.stage, 'IMMINENT')
+  assert.ok(closer.score > ready.score)
+  assert.ok(closer.score - ready.score < 1)
+  const wide: ScanRow = { ...row, structure: { ...row.structure!, atrRatio: 1.3, bbRatio: 1.2,
+    evidence: { pullbacks: [1, 2, 3], rangeRatio: 1.2, approachATR: -0.5 } } }
+  const rejected = observe(wide)
+  assert.equal(rejected.stage, 'APPROACHING')
+  assert.ok(rejected.rejected.includes('pullbacks') && rejected.rejected.includes('expanding-volatility'))
+})
+
+test('confirmation varies above the old caps and gives no score to a false or late signal', () => {
+  const row = candidate()
+  const done = (rvol: number, penetrationATR: number, preserved = 5) => grade({ ...row, status: 'CONFIRMED' as const,
+    level: { ...row.level, breakTime: time / 1000, confirmation: { closes: 2, rvol, penetrationATR, preserved, samples: 5 } } }, settings)
+  const slight = done(1.6, 0.12)
+  const strong = done(2.7, 0.8)
+  assert.ok(strong.confirmationScore! > slight.confirmationScore!)
+  assert.ok(strong.confirmationScore! > done(2.7, 0.8, 3).confirmationScore!)
+  assert.equal(closedRadarStatus({ ...strong, price: 101.7 }, radarDefaults), 'LATE')
+  assert.equal(closedRadarStatus({ ...strong, price: 101.7, status: 'RETEST' }, radarDefaults), 'RETEST')
+  assert.equal(grade(row, settings).confirmationScore, undefined)
+  for (const status of ['FALSE_BREAKOUT', 'LATE'] as const) {
+    const invalid = { ...strong, status }
+    assert.equal(grade(invalid, settings).confirmationScore, undefined)
+    assert.notEqual(qualifies(invalid, settings, time), 'READY')
+  }
 })

@@ -1,4 +1,4 @@
-import { edgeAt, type HunterPolicy } from './hunter.ts'
+import { edgeAt, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { clamp } from './math.ts'
 import type { Bar } from '../levels.ts'
 import type { Factor, ScanRow, Setup } from './types.ts'
@@ -29,7 +29,7 @@ export function decodeRadar(value: unknown): RadarPolicy {
 export type RadarObservation = {
   episodeId: string; stage: RadarStage; edge: number; distancePct: number; distanceATR: number; insideZone: boolean
   buffer: number; score: number; coverage: number; factors: Factor[]; rejected: string[]
-  firstAt: number; validUntil: number; crossedAt?: number; crossingFrom?: number
+  firstAt: number; warningAt?: number; validUntil: number; crossedAt?: number; crossingFrom?: number
   exchangeEventAt: number; receivedAt: number; processedAt: number; source: PriceEvent['source']
 }
 type Episode = {
@@ -57,6 +57,23 @@ export function crossedInBars(row: Setup, bars: readonly Bar[], step: number) {
     if (crossed) return { from: bar.time * 1000, through: (bar.time + step) * 1000 }
   }
 }
+// Refitting a range or trend can assign a new ID to geometry that straddles an
+// old impulse. Check from its anchor, before the model could issue a warning.
+export function priorImpulse(row: Setup, bars: readonly Bar[], step: number) {
+  const atr = row.price * row.volatilityPct / 100
+  if (!(atr > 0)) return
+  const sign = row.direction === 'LONG' ? 1 : -1
+  for (const bar of bars) {
+    if (bar.time <= row.level.anchorTime || bar.time >= row.level.createdAt) continue
+    const at = bar.time + step
+    const start = edgeAt(row.level, row.direction, bar.time), end = edgeAt(row.level, row.direction, at)
+    const farEdge = sign > 0 ? Math.max(start, end) : Math.min(start, end)
+    const extreme = sign > 0 ? bar.high : bar.low
+    if (sign * (bar.close - end) >= 0.35 * atr || sign * (extreme - farEdge) >= atr) {
+      return { from: bar.time * 1000, through: at * 1000 }
+    }
+  }
+}
 export function crossedInWick(row: Setup, event: PriceEvent, edge: number) {
   const wick = event.wick
   if (!wick || wick.time < row.level.createdAt * 1000 || wick.time > event.at) return false
@@ -70,6 +87,13 @@ export function lateEntry(row: Setup, distance: ReturnType<typeof boundaryDistan
   const space = row.scenario?.freeSpacePct
   return distance.difference < 0 && (distance.distanceATR <= -policy.lateATR
     || space != null && -distance.difference >= distance.edge * space / 100)
+}
+
+export function closedRadarStatus(row: Setup, policy: RadarPolicy) {
+  if (isPreBreakout(row)) return 'WATCHING'
+  if ((row.status === 'BREAKOUT' || row.status === 'CONFIRMED')
+    && lateEntry(row, boundaryDistance(row, row.price, row.updatedAt * 1000), policy)) return 'LATE'
+  return row.status
 }
 
 export class PreBreakoutMonitor {
@@ -107,7 +131,7 @@ export class PreBreakoutMonitor {
     const id = episodeId(row)
     const d = boundaryDistance(row, event.price, event.at)
     if (event.at < Math.max(row.level.createdAt, row.updatedAt) * 1000 || event.at / 1000 > (row.level.projection?.until ?? Infinity)
-      || event.price <= 0 || !Number.isFinite(d.distanceATR)) return null
+      || event.price <= 0 || !Number.isFinite(d.distanceATR) || !isPreBreakout(row)) return null
     const expires = (row.freshUntil ?? now) + 86400000
     const state = this.get(id, expires)
     const wasCrossed = state.crossedAt !== undefined
@@ -120,14 +144,24 @@ export class PreBreakoutMonitor {
     const buffer = Math.max(d.atr * hunter.bufferATR, (row.tickSize ?? 0) * policy.tickBuffer)
     const since = trend && event.at > trend.at && event.at - trend.at <= 120000 ? trend : undefined
     const previous = since ? boundaryDistance(row, since.price, since.at).distanceATR : undefined
-    const shapeScore = row.boundaryType === 'range' ? row.consolidationScore : row.compressionScore
     const shape = row.structure
-    const approach = previous === undefined ? null : clamp(50 + (previous - d.distanceATR) * 125)
-    const structureScore = shape ? clamp((1 - (shape.atrRatio + shape.bbRatio) / 4) * 100) : null
-    const balancedShape = shape && approach !== null && approach >= 60 && structureScore !== null && structureScore >= 55
-      ? (shapeScore + approach + structureScore) / 3 : shapeScore
-    const compression = policy.strict ? shapeScore : Math.max(shapeScore, balancedShape)
-    const turn = row.rvol == null ? null : clamp(row.rvol * 50)
+    const evidence = shape?.evidence
+    const depths = evidence?.pullbacks ?? []
+    const shrink = depths.length >= 2 ? 1 - depths.at(-1)! / depths[0] : 0
+    const smaller = depths.slice(1).filter((depth, i) => depth < depths[i]).length / Math.max(1, depths.length - 1)
+    const directional = shrink > 0.05 && smaller >= 0.5
+    const closeApproach = evidence?.approachATR ?? shape?.approachATR
+    const liveChange = previous == null ? null : previous - d.distanceATR
+    const approach = liveChange === null && closeApproach == null ? null : 50 + 50 * Math.tanh(
+      (liveChange ?? closeApproach ?? 0) * 1.2 + (closeApproach ?? 0) * 0.3)
+    const ratios = shape ? [shape.atrRatio, shape.bbRatio, evidence?.rangeRatio ?? shape.atrRatio] : []
+    const ratio = ratios.length ? ratios.reduce((sum, value) => sum + value, 0) / ratios.length : null
+    const contraction = ratio === null ? null : 100 / (1 + ratio ** 3)
+    const volatilityContracts = ratio !== null && ratio < 1 && ratios.filter((value) => value < 1).length >= 2
+    const geometry = directional ? 55 * smaller + 45 * (1 - Math.exp(-3 * shrink)) : 0
+    const compression = row.boundaryType === 'range'
+      ? (row.consolidationScore + (directional ? geometry : row.consolidationScore)) / 2 : geometry
+    const turn = row.rvol == null ? null : 100 * row.rvol / (1 + row.rvol)
     const cvd = row.marketFacts?.analytics?.cvdImbalance ?? row.takerImbalance
     const sign = row.direction === 'LONG' ? 1 : -1
     const flow = cvd == null ? turn : clamp(50 + sign * cvd * 50)
@@ -140,15 +174,15 @@ export class PreBreakoutMonitor {
       level: row.levelScore, compression,
       proximity: clamp(100 * (1 - Math.max(0, d.distancePct) / (2 * front))),
       approach,
-      contraction: structureScore,
-      flow, freeSpace: space == null ? null : clamp(100 * space / Math.max(0.1, minimumSpace)),
+      contraction,
+      flow, freeSpace: space == null ? null : 100 * space / (space + Math.max(0.1, minimumSpace)),
     }
     const weight = Object.values(policy.weights).reduce((sum, value) => sum + value, 0)
     const factors = (Object.keys(values) as (keyof typeof values)[]).map((name) => {
       const value = values[name], normalized = 100 * policy.weights[name] / weight
       return { name, value, weight: normalized, contribution: value === null ? 0 : normalized * value / 100 }
     })
-    const score = Math.round(factors.reduce((sum, factor) => sum + factor.contribution, 0))
+    const score = factors.reduce((sum, factor) => sum + factor.contribution, 0)
     const coverage = Math.round(factors.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0))
     const rejected: string[] = []
     if (row.quoteVolume < hunter.minVolume || !Number.isFinite(row.quoteVolume)) rejected.push('turnover')
@@ -156,6 +190,15 @@ export class PreBreakoutMonitor {
     if (row.levelScore < (policy.strict ? hunter.levelScore : Math.min(65, hunter.levelScore))) rejected.push('level-quality')
     const minShape = row.boundaryType === 'range' ? hunter.rangeScore : hunter.compression
     if (compression < (policy.strict ? minShape : Math.min(55, minShape))) rejected.push('no-structure')
+    if (minShape > 0) {
+      if (row.boundaryType !== 'range' && !directional) rejected.push('pullbacks')
+      if (!volatilityContracts) rejected.push('expanding-volatility')
+      const currentApproach = liveChange ?? closeApproach ?? 0
+      if (currentApproach <= (state.stage && isWarning(state.stage) ? -0.08 : 0) || (closeApproach ?? 0) < -0.3) {
+        rejected.push('not-approaching')
+      }
+    }
+    if (liveChange !== null && liveChange > policy.lateATR && !directional) rejected.push('impulse')
     if (row.boundaryType === 'trend' && (row.level.projection?.geometry ?? 0) < hunter.minTrendGeometry) rejected.push('geometry')
     if (space != null && space < minimumSpace) rejected.push('limited-space')
     if (row.riskReasons?.includes('wide-spread')) rejected.push('wide-spread')
@@ -164,7 +207,7 @@ export class PreBreakoutMonitor {
     if (score < (policy.strict ? hunter.readiness : Math.min(65, hunter.readiness))) rejected.push('readiness')
     const held = (stage: RadarStage) => state.stage === stage ? 1.12 : 1
     let stage: RadarStage = d.distancePct <= multiplier * held('APPROACHING') ? 'APPROACHING' : 'WATCHING'
-    if (allowEarly && !rejected.length && d.difference > 0
+    if (allowEarly && !rejected.length && d.difference > (row.level.high - row.level.low) / 2
       && d.distancePct <= Math.min(policy.maxDistancePct, front * Math.max(held('PRE_BREAKOUT'), held('IMMINENT')))) {
       stage = d.distancePct <= urgent * held('IMMINENT') ? 'IMMINENT' : 'PRE_BREAKOUT'
     }
@@ -175,7 +218,8 @@ export class PreBreakoutMonitor {
     state.stage = stage
     const observation: RadarObservation = { episodeId: id, stage, edge: d.edge, distancePct: d.distancePct,
       distanceATR: d.distanceATR, insideZone: d.insideZone, buffer, score, coverage, factors, rejected,
-      firstAt: state.first[stage]!, validUntil: Math.min(row.freshUntil ?? Infinity,
+      firstAt: state.first[stage]!, warningAt: state.first.PRE_BREAKOUT === undefined ? state.first.IMMINENT
+        : Math.min(state.first.PRE_BREAKOUT, state.first.IMMINENT ?? Infinity), validUntil: Math.min(row.freshUntil ?? Infinity,
         now + (isWarning(stage) ? policy.ttlMs : Math.max(policy.ttlMs, 1.5 * monitorCadence(d.distancePct)))),
       crossedAt: state.crossedAt, crossingFrom: state.crossingFrom,
       exchangeEventAt: event.exchangeEventAt ?? event.at, receivedAt: event.receivedAt ?? now, processedAt: now, source: event.source }

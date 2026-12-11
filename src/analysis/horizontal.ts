@@ -7,7 +7,7 @@ import { mean } from './math.ts'
 // Process confirmations and candles in timestamp order. A pivot becomes available
 // only at i + radius; its wick time is an anchor, never a historical signal time.
 export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0, tickBuffer = 0): Zone[] {
-  type Internal = Zone & { lastIndex: number; departed: boolean; reactionCounted: boolean; beyond: number; breakIndex: number; confirmedIndex: number; touchVolumes: number[]; reactionStrengths: number[]; deviations: number[]; violations: number; observations: number }
+  type Internal = Zone & { lastIndex: number; departed: boolean; leftAfterBreak: boolean; reactionCounted: boolean; beyond: number; breakIndex: number; confirmedIndex: number; touchVolumes: number[]; reactionStrengths: number[]; deviations: number[]; violations: number; observations: number }
   const zones: Internal[] = []
   const volumeBaseline: number[] = []
   let rollingVolume = 0
@@ -31,7 +31,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
         kind: pivot.kind, originalKind: pivot.kind, createdAt: bar.time + frameSeconds(frame), anchorTime: pivot.time,
         lastTouch: pivot.time, touches: 1, reactions: 1, volumeRatio: 0, score: 0, status: 'FORMING', roleReversed: false,
         breakTime: null, confirmedAt: null, distancePct: 0, distanceATR: 0, frame,
-        lastIndex: pivot.index, departed: false, reactionCounted: true, beyond: 0, breakIndex: -1, confirmedIndex: -1, reactionStrengths: [], deviations: [], violations: 0, observations: 0, touchTimes: [pivot.time],
+        lastIndex: pivot.index, departed: false, leftAfterBreak: false, reactionCounted: true, beyond: 0, breakIndex: -1, confirmedIndex: -1, reactionStrengths: [], deviations: [], violations: 0, observations: 0, touchTimes: [pivot.time],
         touchVolumes: baseline > 0 ? [bars[pivot.index].volume / baseline] : [],
       })
     }
@@ -59,7 +59,8 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
       if (zone.breakTime === null && outside && previousInside && bar.time >= zone.createdAt) {
         zone.breakTime = bar.time + frameSeconds(frame); zone.breakIndex = i; zone.beyond = beyond ? 1 : 0; zone.status = 'BREAKOUT'
         const baseline = volumeBaseline[i]
-        zone.confirmation = { closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null }
+        zone.confirmation = { closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null,
+          penetrationATR: (sign * (bar.close - zone.price) - (zone.high - zone.low) / 2) / a, preserved: 1, samples: 1 }
         if (beyond && cfg.confirmCloses === 1 && (zone.confirmation.rvol ?? -1) >= cfg.confirmRVOL) {
           zone.confirmedAt = zone.breakTime; zone.confirmedIndex = i; zone.status = 'CONFIRMED'
         }
@@ -74,17 +75,24 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
         } else if (beyond) {
           zone.beyond++
           const baseline = volumeBaseline[i]
-          if (zone.confirmedAt === null) zone.confirmation = { closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null }
+          if (zone.confirmedAt === null) zone.confirmation = { ...zone.confirmation, closes: zone.beyond, rvol: i >= 20 && baseline > 0 ? bar.volume / baseline : null }
           if (zone.beyond >= cfg.confirmCloses && i >= 20 && baseline > 0 && bar.volume / baseline >= cfg.confirmRVOL && zone.confirmedAt === null) {
             zone.confirmedAt = bar.time + frameSeconds(frame); zone.confirmedIndex = i
           }
           zone.status = zone.confirmedAt !== null ? 'CONFIRMED' : 'BREAKOUT'
-        } else { zone.beyond = 0; if (zone.confirmedAt === null) zone.confirmation = { closes: 0, rvol: null } }
-        if (zone.confirmedAt !== null && i > zone.confirmedIndex && touched && !inside) {
+        } else { zone.beyond = 0; if (zone.confirmedAt === null && zone.confirmation) zone.confirmation.closes = 0 }
+        if (zone.confirmation) {
+          zone.confirmation.samples = (zone.confirmation.samples ?? 0) + 1
+          zone.confirmation.preserved = (zone.confirmation.preserved ?? 0) + Number(outside)
+        }
+        if (zone.confirmedAt !== null && i > zone.confirmedIndex && zone.leftAfterBreak && touched && !inside) {
           zone.status = 'RETEST'
+          zone.retestAt = bar.time + frameSeconds(frame)
+          zone.leftAfterBreak = false
           if (beyond) { zone.roleReversed = true; zone.kind = zone.originalKind === 'high' ? 'low' : 'high' }
         }
       }
+      if (zone.breakTime !== null && (zone.originalKind === 'high' ? bar.low > zone.high : bar.high < zone.low)) zone.leftAfterBreak = true
       if (i - zone.lastIndex > cfg.maxAge) zone.status = 'INVALIDATED'
     }
   }
@@ -99,7 +107,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
     const recency = Math.exp(-(bars.length - 1 - z.lastIndex) / cfg.maxAge)
     const duration = Math.min(1, (z.lastTouch - z.anchorTime) / ((bars[1]?.time - bars[0]?.time || 1) * quality.durationBars))
     if (z.breakTime === null && z.status !== 'INVALIDATED') z.status = z.distanceATR <= cfg.nearATR ? 'APPROACHING' : 'WATCHING'
-    const { lastIndex: _last, departed: _departed, reactionCounted: _counted, beyond: _beyond, breakIndex: _break, confirmedIndex: _confirmed, touchVolumes, reactionStrengths, deviations, violations, observations, ...zone } = z
+    const { lastIndex: _last, departed: _departed, leftAfterBreak: _left, reactionCounted: _counted, beyond: _beyond, breakIndex: _break, confirmedIndex: _confirmed, touchVolumes, reactionStrengths, deviations, violations, observations, ...zone } = z
     return withLevelQuality(zone, cfg, {
       touches: reliability * 100,
       reaction: reactionStrengths.length ? response * 100 : null,

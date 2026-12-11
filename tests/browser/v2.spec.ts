@@ -3,7 +3,7 @@ import { test, expect, type BrowserContext, type WebSocketRoute } from '@playwri
 import { readFileSync } from 'node:fs'
 import { analysisConfig } from '../../src/analysis/config'
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/btcusdt-5m.json', import.meta.url), 'utf8'))
-async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void; oiMissing?: boolean } = {}) {
+async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void } = {}) {
   await mockWorkerSockets(context)
   const symbols = ['BTCUSDT', 'ETHUSDT', ...Array.from({ length: Math.max(0, (options.count ?? 2) - 2) }, (_, i) => `LOAD${i}USDT`)]
   await context.routeWebSocket(/fstream/, (socket) => options.socket?.(socket))
@@ -13,7 +13,6 @@ async function provider(context: BrowserContext, options: { count?: number; sock
     if (url.pathname.endsWith('exchangeInfo')) return route.fulfill({ json: { symbols: symbols.map((symbol) => ({ symbol, baseAsset: symbol, quoteAsset: 'USDT', contractType: 'PERPETUAL', status: 'TRADING' })) } })
     if (url.pathname.endsWith('ticker/24hr')) return route.fulfill({ json: symbols.map((symbol) => ({ symbol, lastPrice: '47300', priceChangePercent: '1', quoteVolume: '100000000' })) })
     if (url.pathname.endsWith('depth')) return route.fulfill({ json: { lastUpdateId: 100, bids: [['47000', '10'], ['46000', '20']], asks: [['47100', '10'], ['48000', '20']] } })
-    if (url.pathname.endsWith('openInterest')) return options.oiMissing ? route.fulfill({ status: 503, body: '{}' }) : route.fulfill({ json: { openInterest: '12000', time: Date.now() } })
     if (url.pathname.endsWith('openInterestHist')) return route.fulfill({ json: [] })
     if (url.pathname.endsWith('premiumIndex')) return route.fulfill({ json: { lastFundingRate: '0.0001', nextFundingTime: Date.now() + 3600000, markPrice: '47300' } })
     if (url.pathname.endsWith('fundingRate')) return route.fulfill({ json: [] })
@@ -54,14 +53,10 @@ test('signal archive survives reload with the journal out of navigation', async 
   await page.reload()
   expect(await count()).toBeGreaterThan(0)
 })
-test('missing OI remains N/A, flow panes are synchronized, and drawings still persist', async ({ context, page }) => {
-  await provider(context, { oiMissing: true }); await page.goto('./')
-  await page.locator('.market-data-toggle').click()
-  await expect(page.locator('.market-analytics-panel')).toContainText('503')
-  await expect(page.locator('.market-analytics-panel').getByText('N/A', { exact: true }).first()).toBeVisible()
-  await page.getByRole('button', { name: 'Volume / OI / CVD', exact: false }).click()
-  await expect(page.locator('.market-analytics-panel')).not.toContainText('NaN')
-  await page.getByRole('button', { name: 'Закрити ринкову аналітику', exact: true }).click()
+test('chart has no market data or analysis buttons and drawings still persist', async ({ context, page }) => {
+  await provider(context); await page.goto('./')
+  await expect(page.locator('.market-data-toggle, .analysis-toggle')).toHaveCount(0)
+  await expect(page.locator('.technical-canvas')).toBeVisible()
   await page.getByRole('button', { name: 'Малювання', exact: true }).click()
   await page.getByRole('button', { name: 'Промінь вправо', exact: true }).click()
   await page.locator('.manual-drawing-canvas').click({ position: { x: 100, y: 100 } })
@@ -109,6 +104,7 @@ test('ticker warning and trade crossing reach the UI before the global cycle fin
   const row = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').first()
   await expect(row).toBeVisible({ timeout: 20000 })
   const edge = Number(await row.getAttribute('data-edge'))
+  const width = Number(await row.getAttribute('data-zone-width'))
   const direction = await row.getAttribute('data-direction')
   const sign = direction === 'LONG' ? 1 : -1
   await expect.poll(async () => {
@@ -127,7 +123,7 @@ test('ticker warning and trade crossing reach the UI before the global cycle fin
     } }) })
   }, { edge, sign, fraction })
   expect(ticker).toBeDefined()
-  ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(edge - sign * 0.0003 * edge), E: Date.now(), P: '1', q: '100000000' }]))
+  ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(edge - sign * (width / 2 + 0.0001 * edge)), E: Date.now(), P: '1', q: '100000000' }]))
   await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
   await page.getByRole('textbox', { name: 'Знайти ситуацію' }).fill('BTCUSDT')
   const early = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]').filter({ hasText: 'Впритул' }).first()

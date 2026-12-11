@@ -81,7 +81,8 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     const confluence = higher.length ? Boolean(htf.length) : null
     const compressionScore = compression?.score ?? 0
     const scored = scoreFactors({ level: zone.score, compression: compressionScore, distance: clamp(100 * (1 - zone.distanceATR / (cfg.nearATR * 2))), volume: report.rvol === null ? null : clamp(report.rvol * 50), confluence: confluence === null ? null : confluence ? 100 : 0 }, cfg)
-    const eventAt = zone.status === 'CONFIRMED' ? zone.confirmedAt ?? decision : zone.status === 'BREAKOUT' ? zone.breakTime ?? decision : decision
+    const eventAt = zone.status === 'RETEST' ? zone.retestAt ?? decision
+      : zone.status === 'CONFIRMED' ? zone.confirmedAt ?? decision : zone.status === 'BREAKOUT' ? zone.breakTime ?? decision : decision
     const setup: Setup = {
       id: `${symbol}:${zone.id}`, symbol, frame, price, boundaryType, formation: boundaryNames[boundaryType],
       direction: zone.originalKind === 'high' ? 'LONG' : 'SHORT', status: zone.status, level: zone,

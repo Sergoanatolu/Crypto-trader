@@ -8,7 +8,7 @@ import { SignalLedger, configHash, type RadarRecord, type SignalEvent, type Sign
 import { measureOutcome, type SignalOutcome } from './outcomes.ts'
 import { applyHunter, dataCurrent, edgeAt, grade, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { HotStreams, type PriceEvent } from './hotStreams.ts'
-import { boundaryDistance, crossedInBars, crossedInWick, episodeId, isWarning, lateEntry, monitorCadence, PreBreakoutMonitor, radarDefaults, type RadarPolicy } from './preBreakout.ts'
+import { boundaryDistance, closedRadarStatus, crossedInBars, crossedInWick, episodeId, isWarning, lateEntry, monitorCadence, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
@@ -335,11 +335,14 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         if (isPreBreakout(setup) && failedLive.has(setup.id)) continue
         const contextual = enrichSetup(setup, liveFacts.get(market.symbol), cfg, setup.updatedAt * 1000)
         const enriched = grade(contextual, policy)
-        const status = isPreBreakout(enriched) ? 'WATCHING' : enriched.status
+        const status = closedRadarStatus(enriched, radarPolicy)
         const previous = signalAges.get(enriched.id)
         const transition = previous?.status !== status
         const eventAt = enriched.eventAt ?? enriched.updatedAt
-        const row: ScanRow = { ...enriched, status, hunterPolicy: policy, tickSize: market.tickSize, takerImbalance: report.takerImbalance,
+        const row: ScanRow = { ...enriched, status,
+          confirmationScore: status === 'LATE' ? undefined : enriched.confirmationScore,
+          confirmationFactors: status === 'LATE' ? undefined : enriched.confirmationFactors,
+          hunterPolicy: policy, tickSize: market.tickSize, takerImbalance: report.takerImbalance,
           quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt,
           firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
           signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
@@ -374,7 +377,8 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           const retained = radarRows.get(key)?.get(row.id)?.radar
           const from = retained ? Math.floor(retained.exchangeEventAt / 1000 / step) * step : row.level.createdAt
           const start = Math.max(0, Math.floor((from - bars[0].time) / step))
-          const crossed = crossedInBars(row, bars.slice(start), step)
+          const anchor = Math.max(0, Math.floor((row.level.anchorTime - bars[0].time) / step))
+          const crossed = (!retained && priorImpulse(row, bars.slice(anchor), step)) || crossedInBars(row, bars.slice(start), step)
           if (crossed) historicalCross(row, crossed)
           const wick = formingWicks.get(key)
           if (wick && wick.at >= row.updatedAt * 1000 && crossedInWick(row, wick, edgeAt(row.level, row.direction, wick.at / 1000))) {

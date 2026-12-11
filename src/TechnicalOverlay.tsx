@@ -1,9 +1,8 @@
-import { SetupDiagnostics } from './SetupDiagnostics'
 import { useEffect, useRef, useState } from 'react'
 import type { Logical, UTCTimestamp } from 'lightweight-charts'
 import type { DrawingChart } from './DrawingTools'
 import type { Report, Setup } from './analysis/types'
-import { analysisConfig, frameSeconds, factorLabels, extraFactorLabels } from './analysis/config'
+import { analysisConfig, frameSeconds } from './analysis/config'
 import { decodeScannerSettings } from './analysis/scannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
@@ -21,8 +20,7 @@ function decodeLayers(value: unknown) {
 }
 export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; focusedOnly?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), [report, setReport] = useState<Report | null>(null)
-  const [layers, setLayers, storageError] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
-  const [expanded, setExpanded] = useState(false), [error, setError] = useState('')
+  const [layers] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
   const focusedOnce = useRef<string | undefined>(undefined)
   const snapshot = useRef({ report, layers, focusId, focusSetup })
   useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup } }, [report, layers, focusId, focusSetup])
@@ -49,8 +47,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
       signature = next
       instance.postMessage({ type: 'analyze', id: ++id, input: { symbol, frame, bars: closed }, config })
     }
-    instance.onmessage = ({ data }) => { if (data.id !== id) return; if (data.type === 'analyze') { setReport(data.result); setError('') } else setError(data.message) }
-    instance.onerror = (event) => setError(event.message)
+    instance.onmessage = ({ data }) => { if (data.id === id && data.type === 'analyze') setReport(data.result) }
     refresh(); const interval = setInterval(refresh, 1500)
     return () => { clearInterval(interval); instance.terminate() }
   }, [api, symbol, frame, focusedOnly])
@@ -154,23 +151,5 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
     }
     render(); return () => cancelAnimationFrame(animation)
   }, [api, symbol, frame, focusedOnly])
-  const focused: Setup | undefined = focusSetup ?? report?.setups.find((s) => s.id === focusId) ?? report?.setups[0]
-  return <>
-    <canvas ref={canvas} className="technical-canvas" aria-hidden="true" />
-    <button className="analysis-toggle" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>Аналіз {expanded ? '›' : '‹'}</button>
-    {expanded && <aside className="technical-panel" aria-label="Аналіз рівнів і формацій">
-      <strong>{symbol} · {frame}</strong><p>Лише закриті свічки · {report?.bars ?? 0} св. · {report?.asOf ? new Date(report.asOf * 1000).toLocaleTimeString('uk-UA') : 'Завантаження…'}</p>
-      {(['horizontal', 'trends', 'compression', 'consolidation', 'signals'] as const).map((key, i) => <label className="layer-option" key={key}><input type="checkbox" checked={layers[key]} onChange={(e) => setLayers((s) => ({ ...s, [key]: e.target.checked }))} />{['Горизонтальні рівні', 'Похилі лінії', 'Зони підтиснення', 'Зони консолідації', 'Сигнали пробою'][i]}</label>)}
-      <label className="layer-option">Сила рівня ≥<input type="number" min="0" max="100" value={layers.minScore} onChange={(e) => setLayers((s) => ({ ...s, minScore: Math.max(0, Math.min(100, Number(e.target.value))) }))} /></label>
-      <label className="layer-option">Максимум рівнів<input type="number" min="1" max="20" value={layers.maxLevels} onChange={(e) => setLayers((s) => ({ ...s, maxLevels: Math.max(1, Math.min(20, Number(e.target.value))) }))} /></label>
-      {(error || report?.issues.length || storageError) && <p role="status" className="scanner-error">{error || report?.issues.join(', ') || 'Не вдалося зберегти налаштування'}</p>}
-      <p>ATR {report ? formatPrice(report.atr) : 'N/A'} · RVOL {report?.rvol?.toFixed(2) ?? 'N/A'}</p>
-      {report?.patterns.map((p) => <p key={p.type}>{p.type} · {p.score}/100 · {p.direction ?? 'Напрямок не визначено'}</p>)}
-      {focused && <><strong>{focused.formation} · {focused.status}</strong><SetupDiagnostics setup={focused} /><p>{focused.direction} · Breakout {focused.breakoutScore}/100</p>{focused.factors.map((f) => <div className="score-factor" key={f.name}><span>{factorLabels[f.name] ?? extraFactorLabels[f.name] ?? f.name} · {f.weight.toFixed(0)}%</span><b>{f.value === null ? 'Невідомо' : `+${f.contribution.toFixed(1)}`}</b></div>)}</>}
-      {report?.compression && <p>Compression {report.compression.score}/100 · {report.compression.direction}<br />{report.compression.reasons.join(' · ')}</p>}
-      {report?.consolidation && <p>Consolidation {report.consolidation.score}/100 · {report.consolidation.status}<br />{formatPrice(report.consolidation.low)} – {formatPrice(report.consolidation.high)}<br />{report.consolidation.widthPct.toFixed(2)}% / {report.consolidation.widthATR.toFixed(1)} ATR · {report.consolidation.bars} св. / {report.consolidation.minutes} хв · позиція {(report.consolidation.position * 100).toFixed(0)}%</p>}
-      <details><summary>Рівні ({report?.levels.length ?? 0})</summary>{report?.levels.map((z) => <div className="zone-detail" key={z.id}><strong>{z.kind === 'high' ? 'Опір' : 'Підтримка'} {formatPrice(z.price)} · {z.score}/100</strong><p>{formatPrice(z.low)} – {formatPrice(z.high)}<br />{z.touches} дотиків · {z.reactions} реакцій · {z.status}<br />{z.distancePct.toFixed(2)}% / {z.distanceATR.toFixed(2)} ATR<br />Створено {new Date(z.createdAt * 1000).toLocaleString('uk-UA')}<br />Дотик {new Date(z.lastTouch * 1000).toLocaleString('uk-UA')}</p></div>)}</details>
-      <p>Оцінки описують формацію та не є ймовірністю успіху. HTF-фактор графіка невідомий до перевірки старшого ТФ сканером.</p>
-    </aside>}
-  </>
+  return <canvas ref={canvas} className="technical-canvas" aria-hidden="true" />
 }

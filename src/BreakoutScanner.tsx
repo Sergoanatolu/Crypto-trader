@@ -38,7 +38,11 @@ function decodeAlerts(value: unknown) {
     sound: saved.sound === true, imminentSound: saved.imminentSound === true, enabled: saved.enabled === true }
 }
 const stageScore = (row: ScanRow) => row.status === 'BREAKOUT' || row.status === 'CONFIRMED' || row.status === 'RETEST'
-  ? row.confirmationScore : row.setupScore
+  ? row.confirmationScore : isWarning(row.status) ? row.radar?.score : undefined
+function signalAge(at: number, now: number) {
+  const seconds = Math.max(0, Math.floor((now - at) / 1000))
+  return seconds < 60 ? `${seconds} с` : seconds < 3600 ? `${Math.floor(seconds / 60)} хв` : `${Math.floor(seconds / 3600)} год`
+}
 const modeLabels: Record<HunterMode, string> = {
   'NEAR LEVEL': 'Біля рівня',
   READY: 'Радар пробоїв',
@@ -178,7 +182,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         && now - market.exchangeAt <= radarPolicy.ttlMs ? market.price : undefined
       if (item.radar && browserPrice && isWarning(item.status)) {
         const edge = edgeAt(item.level, item.direction, market!.exchangeAt! / 1000)
-        if (item.direction === 'LONG' ? browserPrice > edge : browserPrice < edge) continue
+        const distance = item.direction === 'LONG' ? edge - browserPrice : browserPrice - edge
+        if (distance <= (item.level.high - item.level.low) / 2) continue
       }
       const row = !item.radar && browserPrice ? { ...item, livePrice: browserPrice,
         level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
@@ -194,10 +199,13 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const rows = groups[mode]
   const noticeVisible = notice && (!isWarning(notice.status) || running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
     row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil))
-  const focused = selected ? Object.values(entries).find((items) => items.some((row) => row.id === selected.id))?.find((row) => row.id === selected.id) ?? selected : null
+  const updatedSelection = selected && entries[`${selected.symbol}:${selected.frame}`]?.find((row) => row.id === selected.id)
+  const focused = mode === 'READY' ? groups.READY.find((row) => row.id === selected?.id) : updatedSelection
   useEffect(() => {
-    if (listMode === 'signals' && focused && selected && focused.status !== selected.status) onSelect(focused)
-  }, [focused, selected, onSelect, listMode])
+    if (listMode !== 'signals' || !selected) return
+    if (mode === 'READY' && !focused) onSelectMarket(selected.symbol)
+    else if (focused && focused.status !== selected.status) onSelect(focused)
+  }, [focused, selected, onSelect, onSelectMarket, listMode, mode])
   const rowHeight = 66, start = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(scroll / rowHeight) - 3))
   useLayoutEffect(() => {
     if (listMode !== 'signals' || mode !== 'READY' || !list.current) return
@@ -336,12 +344,12 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
             {rows.slice(start, start + 32).map((row, i) => <button key={`${row.id}:${row.confirmed}`} className="scanner-table-row"
               aria-pressed={selected?.id === row.id} data-symbol={row.symbol} data-direction={row.direction}
-              data-edge={row.radar?.edge ?? edgeAt(row.level, row.direction, now / 1000)} data-episode={row.radar?.episodeId}
+              data-edge={row.radar?.edge ?? edgeAt(row.level, row.direction, now / 1000)} data-zone-width={row.level.high - row.level.low} data-episode={row.radar?.episodeId}
               style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }}
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
-              <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row) ?? 'N/A'}/100</span>
-              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {new Date(row.checkedAt).toLocaleTimeString('uk-UA')}</small>
+              <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row)?.toFixed(1) ?? '—'}/100</span>
+              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : row.signalTime * 1000, now)}</small>
             </button>)}
           </div>
         </div>
@@ -356,7 +364,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
             ? previous.filter((id) => id !== focused.id) : [...previous, focused.id])}>{watch.includes(focused.id) ? 'Не стежити' : 'Стежити за рівнем'}</button>
           <SetupDiagnostics setup={focused} />
           {focused.radar && <details open>
-            <summary>Оцінка радара · {focused.radar.score}/100</summary>
+            <summary>{isWarning(focused.status) ? `Готовність до пробою · ${focused.radar.score.toFixed(1)}/100` : 'Дані спостереження'}</summary>
             <p>Ціна {formatPrice(focused.livePrice ?? focused.price)} · межа {formatPrice(focused.radar.edge)} · {focused.radar.distancePct.toFixed(2)}% / {focused.radar.distanceATR.toFixed(2)} ATR{focused.radar.insideZone ? ' · у зоні' : ''}</p>
             <p>Якість {focused.levelScore}/100 · дотики {focused.level.touches} · покриття {focused.radar.coverage}%</p>
             <p>Перша поява {new Date(focused.radar.firstAt).toLocaleTimeString('uk-UA')} · ціна оновлена {new Date(focused.radar.exchangeEventAt).toLocaleTimeString('uk-UA')}</p>
