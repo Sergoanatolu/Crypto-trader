@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BreakoutScanner } from './BreakoutScanner'
 import type { ScanRow } from './analysis/types'
 import { AutoChart } from './AutoChart'
+import { LearningWorkspace } from './LearningWorkspace'
 import './App.css'
 const ignoreChartPrice = () => {}
 
@@ -72,15 +73,14 @@ function App() {
     price: m.rawPrice ?? Number(m.price.replace(/,/g, '')), observedAt: m.pulse, exchangeAt: m.exchangeAt, tickSize: m.tickSize,
   })), [marketData])
   return <main className="app-shell terminal-host hunter-host">
-    <header className="terminal-nav">
-      <strong className="hunter-brand">Crypto Trader</strong>
-    </header>
+    <LearningWorkspace markets={scanMarkets} symbol={selected} row={chartSetup}>{({ assistant }) =>
     <BreakoutScanner markets={scanMarkets} connection={connection} marketError={marketError}
-      onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket}>
+      onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket} assistant={assistant}>
       <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`}
         symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice}
         focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} hunter />
-    </BreakoutScanner>
+    </BreakoutScanner>}
+    </LearningWorkspace>
   </main>
 }
 

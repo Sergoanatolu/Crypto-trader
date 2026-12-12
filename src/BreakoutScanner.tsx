@@ -128,9 +128,9 @@ const labels = {
   confirmations: 'Закриття для підтвердження', bufferATR: 'Буфер підтвердження, ATR',
 }
 
-export function BreakoutScanner({ markets, connection, marketError, onSelect, selectedSymbol, onSelectMarket, children }: {
+export function BreakoutScanner({ markets, connection, marketError, onSelect, selectedSymbol, onSelectMarket, children, assistant }: {
   markets: (ScanMarket & { name?: string })[]; connection: string; marketError: string
-  onSelect: (row: ScanRow) => void; children: ReactNode
+  onSelect: (row: ScanRow) => void; children: ReactNode; assistant?: ReactNode
   selectedSymbol: string; onSelectMarket: (symbol: string) => void
 }) {
   const [policy, setPolicy, storageError] = useSavedState(hunterPolicyKey, hunterDefaults, decodeHunter)
@@ -153,6 +153,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [error, setError] = useState('')
   const [cooldown, setCooldown] = useState(0)
   const [now, setNow] = useState(Date.now)
+  const [aiRanks, setAiRanks] = useState(new Map<string, { probability: number; at: number }>())
   const [entries, setEntries] = useState<Record<string, ScanRow[]>>({})
   const [selected, setSelected] = useState<ScanRow | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -190,6 +191,18 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   }, [running, selectedSymbol, policy.levelScore, policy.minTouches])
   const displayed = useRef(new Set<string>())
   const latest = useRef({ markets, policy, radarPolicy, geometry, alertPolicy, watch })
+  useEffect(() => {
+    const rank = (event: Event) => {
+      const item = (event as CustomEvent<{ signalId: string; probability: number; at: number }>).detail
+      setAiRanks((previous) => {
+        const next = new Map([...previous].filter(([, value]) => item.at - value.at <= 60000))
+        next.set(item.signalId, item)
+        return next
+      })
+    }
+    window.addEventListener('breakout-learning-rank', rank)
+    return () => window.removeEventListener('breakout-learning-rank', rank)
+  }, [])
   useEffect(() => { latest.current = { markets, policy, radarPolicy, geometry, alertPolicy, watch } }, [markets, policy, radarPolicy, geometry, alertPolicy, watch])
   useEffect(() => {
     const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' })
@@ -220,6 +233,9 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         ? data.rows.find((row) => row.id === current.id && row.signalId) ?? current : current)
       snapshots.push(...records.snapshots); events.push(...records.events); outcomes.push(...data.outcomes)
       radar.push(...data.radar ?? [])
+      for (const candidate of data.alerts.filter((row) => isWarning(row.status))) {
+        window.dispatchEvent(new CustomEvent('breakout-learning-signal', { detail: candidate }))
+      }
       if (data.stability?.length) {
         const changes = data.stability
         writes.current = writes.current.then(() => saveSignalLocks(changes)).catch((issue) => setError(String(issue)))
@@ -287,8 +303,13 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       if (classified) result[classified].push(row)
     }
     for (const stage of hunterModes) result[stage] = topSetups(result[stage], true, true, stage === 'READY')
+    const rank = (row: ScanRow) => {
+      const stored = row.signalId && aiRanks.get(row.signalId)
+      return stored && now - stored.at < 30000 ? stored.probability : 0
+    }
+    result.READY.sort((a, b) => Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') || rank(b) - rank(a))
     return result
-  }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running])
+  }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running, aiRanks])
   const rows = groups[mode]
   const noticeVisible = notice && (isWarning(notice.status) ? running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
     row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil)
@@ -491,6 +512,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           <summary>Рішення · {focused.symbol}</summary>
           {focused.radar ? <>
             <p>{rowReasons(focused)}</p>
+            {focused.boundaryType === 'horizontal' && focused.structure?.evidence?.shelf && <p>Горизонтальна полиця · {focused.structure.evidence.shelf.attacks} недавні атаки</p>}
             <ul>{(Object.keys(requiredFilters) as (keyof typeof requiredFilters)[]).map((name) => {
               const reasons: readonly RadarReason[] = requiredFilters[name]
               const failed = focused.radar!.rejected.filter((reason) => reasons.includes(reason))
@@ -521,6 +543,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       </aside>
       <div className="hunter-chart" hidden={!showChart}>{children}</div>
       <aside className="flow-column" hidden={!showFlow}>
+      {assistant}
       <OrderFlowPanel key={selectedSymbol} symbol={selectedSymbol} tick={markets.find((market) => market.symbol === selectedSymbol)?.tickSize}
         enabled={showFlow || (running && radarPolicy.minLiquidity > 0)} visible={showFlow} onHide={() => setShowFlow(false)} />
       </aside>

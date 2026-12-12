@@ -34,9 +34,19 @@ export function OrderFlowPanel({ symbol, tick, enabled, visible, onHide }: {
   const [density, setDensity] = useSavedState('flow-density-v6', 0, (v) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0)
   const [minTrade, setMinTrade] = useSavedState('flow-tape-min-v6', 0, (v) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0)
   const threshold = useRef(density)
+  const lastSample = useRef(0)
   useEffect(() => { threshold.current = density }, [density])
   useEffect(() => {
-    if (enabled) return subscribeBookFacts(symbol, { detail: true, minimum: () => threshold.current, render: setScreen })
+    if (enabled) return subscribeBookFacts(symbol, { detail: true, minimum: () => threshold.current, render: (value) => {
+      setScreen(value)
+      const slot = Math.floor(value.at / 60000)
+      if (!value.book?.ready || !value.tapeLive || slot === lastSample.current) return
+      lastSample.current = slot
+      window.dispatchEvent(new CustomEvent('breakout-learning-flow', { detail: { symbol, sample: {
+        time: value.at, bids: value.book.bids.slice(0, 50), asks: value.book.asks.slice(0, 50),
+        trades: value.trades.slice(-120).map((trade) => ({ id: trade.id, time: trade.at, price: trade.price, quantity: trade.quantity, sell: trade.side === 'sell' })),
+      } } }))
+    } })
   }, [symbol, enabled])
   const book = enabled ? screen?.book : null
   const mid = anchor ?? book?.mid ?? 0

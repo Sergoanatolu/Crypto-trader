@@ -132,8 +132,27 @@ export function hasDirectionalSwings(shape: Compression | null | undefined, dire
   const pivots = shape?.anchors?.slice(-3) ?? []
   const buffer = Math.max(tick, atr * 0.03)
   const sign = direction === 'LONG' ? 1 : -1
-  return shape?.direction === direction && pivots.length === 3
-    && pivots.slice(1).every((pivot, index) => sign * (pivot.price - pivots[index].price) > buffer)
+  if (shape?.direction !== direction) return false
+  if (pivots.length === 3 && pivots.slice(1).every((pivot, index) => sign * (pivot.price - pivots[index].price) > buffer)) return true
+  const shelf = shape.evidence?.shelf
+  // A fresh cluster of independent tests can begin after unrelated swing extrema.
+  // Require progression within that cluster and leave all other pressure gates in place.
+  return Boolean(shelf && shelf.attacks >= 3 && shelf.swings.length === 2
+    && sign * (shelf.swings[1].price - shelf.swings[0].price) > buffer)
+}
+
+export function shelfPressure(level: Zone, recent: readonly Bar[], pivots: readonly Pivot[], atr: number, step: number) {
+  if (level.projection || !recent.length || !(atr > 0)) return undefined
+  const contacts = [...new Set(level.touchTimes ?? [])].filter((time) => time >= recent[0].time && time <= recent.at(-1)!.time)
+    .sort((a, b) => a - b)
+  const independent: number[] = []
+  for (const time of contacts) if (time - (independent.at(-1) ?? -Infinity) >= step * 2) independent.push(time)
+  const attacks = independent.slice(-4)
+  if (attacks.length < 3) return undefined
+  // Ignore swing extrema preceding the current series of attacks. Keep pivot confirmation causal.
+  const swings = pivots.filter((pivot) => pivot.time > attacks[0]).slice(-3)
+  const firstGap = attacks[1] - attacks[0], lastGap = attacks.at(-1)! - attacks.at(-2)!
+  return { attacks: attacks.length, cadenceRatio: lastGap / firstGap, swings: swings.map(({ time, price }) => ({ time, price })) }
 }
 
 export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], level: Zone, cfg: AnalysisConfig = defaults,
@@ -194,8 +213,9 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   const advance = (series: number[]) => series.slice(1).filter((close, i) => close > series[i]).length / (series.length - 1)
   const directionShare = Math.min(advance(signedCloses), advance(actualCloses))
   const priceApproachATR = median(actualCloses.slice(-3)) - median(actualCloses.slice(0, 3))
-  return { score, factors, anchors: opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
-    evidence: { pullbacks, rangeRatio, approachATR: drift, directionShare, priceApproachATR } }
+  const shelf = shelfPressure(level, recent, opposite, a, bars[end].time - bars[end - 1].time)
+  return { score, factors, anchors: shelf?.swings.length === 3 ? shelf.swings : opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
+    evidence: { pullbacks, rangeRatio, approachATR: drift, directionShare, priceApproachATR, shelf } }
 }
 
 export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults): Consolidation | null {

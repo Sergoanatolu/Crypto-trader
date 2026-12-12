@@ -23,7 +23,7 @@ test('manual pair selection works without starting the scanner', async ({ page, 
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('./')
-  await expect(page.locator('.terminal-nav')).toHaveText('Crypto Trader')
+  await expect(page.locator('.hunter-brand')).toHaveText('Crypto Trader')
   await expect(page.getByRole('button', { name: 'Ліквідність', exact: true })).toHaveCount(0)
   await expect(page.locator('.hunter-modes button')).toHaveCount(4)
   await expect(page.getByRole('button', { name: /^Радар пробоїв/ })).toHaveAttribute('aria-pressed', 'true')
@@ -38,6 +38,21 @@ test('manual pair selection works without starting the scanner', async ({ page, 
   await page.getByRole('button', { name: 'Пари', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Знайти пару' })).toHaveValue('ETH')
   expect(errors).toEqual([])
+})
+
+test('AI Learning uses local state and returning preserves the selected chart', async ({ page, context }) => {
+  await markets(context)
+  await page.goto('./')
+  await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETH')
+  await page.locator('.market-list .market-row').filter({ hasText: 'ETHUSDT' }).click()
+  await page.getByRole('button', { name: 'AI Навчання', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'AI Навчання' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Завантажити історію' })).toBeEnabled()
+  await expect(page.getByText('Очікує незалежної перевірки')).toBeVisible()
+  await expect(page.locator('.learning-center dd').first()).toHaveText('0 / 0 / 0')
+  await page.getByRole('button', { name: 'Скринер', exact: true }).click()
+  await expect(page.locator('.local-chart-tools strong')).toHaveText('ETHUSDT')
+  await expect(page.getByRole('heading', { name: 'AI Навчання' })).toHaveCount(0)
 })
 
 test('the strict profile is saved, including a selected scan timeframe', async ({ page, context }) => {

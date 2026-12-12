@@ -200,6 +200,18 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .hunter-list-tabs button:last-child { margin-left:auto; display:grid; place-items:center; }
 .flow-column { width:340px; min-width:265px; max-width:46vw; resize:horizontal; flex:none; direction:rtl; overflow:auto; border-left:1px solid #344139; background:#131916; }
 .flow-column > * { direction:ltr; }
+.learning-scanner-shell { flex:1; min-height:0; display:flex; flex-direction:column; }
+.learning-scanner-shell[hidden] { display:none; }
+.learning-center { flex:1; min-height:0; overflow:auto; padding:18px 22px; max-width:1300px; width:100%; align-self:center; }
+.learning-center nav, .terminal-nav nav, .learning-controls, .learning-buttons { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-block:8px; }
+.learning-center input { width:83px; }
+.learning-center dl { display:grid; grid-template-columns:max-content 1fr; gap:8px 16px; }
+.learning-center dd { margin:0; }
+.learning-center th, .learning-center td { text-align:left; padding:3px 10px 3px 0; }
+.learning-assistant { padding:8px; border-bottom:1px solid #344139; }
+.learning-assistant summary { cursor:pointer; }
+.learning-assistant details { margin:8px 0; }
+.learning-spark { color:#87a49a; max-width:100%; display:block; }
 .order-flow-panel { font-size:11px; font-variant-numeric:tabular-nums; }
 .order-flow-panel header { display:flex; align-items:center; justify-content:space-between; gap:7px; padding:8px; border-bottom:1px solid #344139; }
 .order-flow-panel header div { display:flex; align-items:center; gap:5px; }

@@ -1,0 +1,42 @@
+{
+  "source": "Same Binance data and temporal splits as native V7 benchmark",
+  "unseen": [
+    "SOLUSDT"
+  ],
+  "baseline": {
+    "count": 126,
+    "positives": 25,
+    "brier": 0.16265998130364584,
+    "prAuc": 0.19841269841269843
+  },
+  "models": {
+    "LightGBM": {
+      "test": {
+        "count": 126,
+        "positives": 25,
+        "brier": 0.1747740322736177,
+        "prAuc": 0.2816734793338866
+      },
+      "unseen": {
+        "count": 32,
+        "positives": 5,
+        "brier": 0.15846575801324964,
+        "prAuc": 0.2883500557413601
+      }
+    },
+    "XGBoost": {
+      "test": {
+        "count": 126,
+        "positives": 25,
+        "brier": 0.17541873361980154,
+        "prAuc": 0.26883635374068676
+      },
+      "unseen": {
+        "count": 32,
+        "positives": 5,
+        "brier": 0.16469684254182043,
+        "prAuc": 0.25456876456876454
+      }
+    }
+  }
+}

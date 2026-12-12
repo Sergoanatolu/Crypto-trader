@@ -1,0 +1,500 @@
+{
+  "source": "Binance futures public OHLCV",
+  "cutoff": "2026-12-12T13:14:00.000Z",
+  "days": 9,
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "XRPUSDT"
+  ],
+  "examples": 540,
+  "profile": {
+    "count": 540,
+    "crossing": 0.5351851851851852,
+    "success": 0.1903114186851211,
+    "falseBreak": 0.6920415224913494,
+    "rebound": 0.46111111111111114,
+    "moveATR": 1.8203558801838982,
+    "adverseATR": 1.527641712798668,
+    "lead": 14,
+    "volatility": 0.4868793678903966,
+    "correlation": 0.8501380378275625,
+    "pullback": -0.06684508354684239,
+    "directions": [
+      {
+        "key": "SHORT",
+        "count": 289,
+        "successful": 29
+      },
+      {
+        "key": "LONG",
+        "count": 251,
+        "successful": 26
+      }
+    ],
+    "frames": [
+      {
+        "key": "5m",
+        "count": 373,
+        "successful": 45
+      },
+      {
+        "key": "15m",
+        "count": 167,
+        "successful": 10
+      }
+    ],
+    "boundaries": [
+      {
+        "key": "horizontal",
+        "count": 355,
+        "successful": 42
+      },
+      {
+        "key": "trend",
+        "count": 104,
+        "successful": 5
+      },
+      {
+        "key": "range",
+        "count": 81,
+        "successful": 8
+      }
+    ],
+    "hours": [
+      {
+        "key": "12",
+        "count": 36,
+        "successful": 10
+      },
+      {
+        "key": "22",
+        "count": 34,
+        "successful": 7
+      },
+      {
+        "key": "7",
+        "count": 33,
+        "successful": 5
+      },
+      {
+        "key": "5",
+        "count": 32,
+        "successful": 1
+      },
+      {
+        "key": "1",
+        "count": 30,
+        "successful": 5
+      },
+      {
+        "key": "6",
+        "count": 28,
+        "successful": 1
+      },
+      {
+        "key": "20",
+        "count": 28,
+        "successful": 0
+      },
+      {
+        "key": "10",
+        "count": 25,
+        "successful": 3
+      },
+      {
+        "key": "17",
+        "count": 24,
+        "successful": 5
+      },
+      {
+        "key": "11",
+        "count": 24,
+        "successful": 0
+      },
+      {
+        "key": "2",
+        "count": 23,
+        "successful": 4
+      },
+      {
+        "key": "19",
+        "count": 23,
+        "successful": 0
+      },
+      {
+        "key": "0",
+        "count": 22,
+        "successful": 2
+      },
+      {
+        "key": "18",
+        "count": 21,
+        "successful": 0
+      },
+      {
+        "key": "21",
+        "count": 21,
+        "successful": 0
+      },
+      {
+        "key": "23",
+        "count": 21,
+        "successful": 1
+      },
+      {
+        "key": "8",
+        "count": 20,
+        "successful": 5
+      },
+      {
+        "key": "14",
+        "count": 18,
+        "successful": 3
+      },
+      {
+        "key": "9",
+        "count": 16,
+        "successful": 1
+      },
+      {
+        "key": "13",
+        "count": 14,
+        "successful": 0
+      },
+      {
+        "key": "3",
+        "count": 13,
+        "successful": 1
+      },
+      {
+        "key": "15",
+        "count": 12,
+        "successful": 0
+      },
+      {
+        "key": "4",
+        "count": 11,
+        "successful": 1
+      },
+      {
+        "key": "16",
+        "count": 11,
+        "successful": 0
+      }
+    ]
+  },
+  "algorithms": {
+    "5": "boosted",
+    "10": "boosted",
+    "15": "boosted",
+    "30": "logistic",
+    "invalidation": "logistic"
+  },
+  "evaluation": {
+    "id": "v7-mxkfstp4",
+    "trainedAt": 1797081289816,
+    "metrics": {
+      "5": {
+        "count": 126,
+        "positives": 15,
+        "brier": 0.10565203799822213,
+        "prAuc": 0.1902668845315904,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 96,
+            "predicted": 0.15934837927481676,
+            "observed": 0.11458333333333333
+          },
+          {
+            "count": 30,
+            "predicted": 0.23383207768888034,
+            "observed": 0.13333333333333333
+          }
+        ]
+      },
+      "10": {
+        "count": 126,
+        "positives": 25,
+        "brier": 0.15776356896514038,
+        "prAuc": 0.40623679977568306,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 125,
+            "predicted": 0.2826032643362732,
+            "observed": 0.192
+          },
+          {
+            "count": 1,
+            "predicted": 0.4071959192930418,
+            "observed": 1
+          }
+        ]
+      },
+      "15": {
+        "count": 126,
+        "positives": 29,
+        "brier": 0.19472271680905226,
+        "prAuc": 0.33945486292522353,
+        "precision": 0,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 79,
+            "predicted": 0.3586307947598869,
+            "observed": 0.16455696202531644
+          },
+          {
+            "count": 47,
+            "predicted": 0.44100894970636334,
+            "observed": 0.3404255319148936
+          }
+        ]
+      },
+      "30": {
+        "count": 126,
+        "positives": 42,
+        "brier": 0.2181025572656477,
+        "prAuc": 0.5391663060648489,
+        "precision": 0.4883720930232558,
+        "recall": 0.5,
+        "calibration": [
+          {
+            "count": 27,
+            "predicted": 0.34759660999976105,
+            "observed": 0.07407407407407407
+          },
+          {
+            "count": 90,
+            "predicted": 0.48629471511297395,
+            "observed": 0.37777777777777777
+          },
+          {
+            "count": 9,
+            "predicted": 0.6181840834163173,
+            "observed": 0.6666666666666666
+          }
+        ]
+      },
+      "invalidation": {
+        "count": 126,
+        "positives": 23,
+        "brier": 0.14063774730132686,
+        "prAuc": 0.5301319448869342,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 119,
+            "predicted": 0.12315049619646182,
+            "observed": 0.15966386554621848
+          },
+          {
+            "count": 7,
+            "predicted": 0.22159060353787444,
+            "observed": 0.5714285714285714
+          }
+        ]
+      }
+    },
+    "baseline": {
+      "1": {
+        "count": 126,
+        "positives": 0,
+        "brier": 0.0019274241522903026,
+        "prAuc": null,
+        "precision": null,
+        "recall": null,
+        "calibration": [
+          {
+            "count": 126,
+            "predicted": 0.043902439024390276,
+            "observed": 0
+          }
+        ]
+      },
+      "5": {
+        "count": 126,
+        "positives": 15,
+        "brier": 0.10754652842695703,
+        "prAuc": 0.11904761904761904,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 126,
+            "predicted": 0.17073170731707318,
+            "observed": 0.11904761904761904
+          }
+        ]
+      },
+      "10": {
+        "count": 126,
+        "positives": 25,
+        "brier": 0.16265998130364587,
+        "prAuc": 0.19841269841269843,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 126,
+            "predicted": 0.2585365853658532,
+            "observed": 0.1984126984126984
+          }
+        ]
+      },
+      "15": {
+        "count": 126,
+        "positives": 29,
+        "brier": 0.18391565866878204,
+        "prAuc": 0.23015873015873015,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 126,
+            "predicted": 0.31219512195121973,
+            "observed": 0.23015873015873015
+          }
+        ]
+      },
+      "30": {
+        "count": 126,
+        "positives": 42,
+        "brier": 0.2296490184414037,
+        "prAuc": 0.3333333333333333,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 126,
+            "predicted": 0.41951219512195176,
+            "observed": 0.3333333333333333
+          }
+        ]
+      },
+      "continuation": {
+        "count": 42,
+        "positives": 8,
+        "brier": 0.15496149784954552,
+        "prAuc": 0.19047619047619047,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 42,
+            "predicted": 0.1627906976744187,
+            "observed": 0.19047619047619047
+          }
+        ]
+      },
+      "falseBreak": {
+        "count": 42,
+        "positives": 32,
+        "brier": 0.18144299363877536,
+        "prAuc": 0.7619047619047619,
+        "precision": 0.7619047619047619,
+        "recall": 1,
+        "calibration": [
+          {
+            "count": 42,
+            "predicted": 0.7558139534883717,
+            "observed": 0.7619047619047619
+          }
+        ]
+      },
+      "invalidation": {
+        "count": 126,
+        "positives": 23,
+        "brier": 0.1514025098439136,
+        "prAuc": 0.18253968253968256,
+        "precision": null,
+        "recall": 0,
+        "calibration": [
+          {
+            "count": 126,
+            "predicted": 0.22926829268292717,
+            "observed": 0.18253968253968253
+          }
+        ]
+      }
+    },
+    "approved": false,
+    "baselineBrier": 0.16265998130364587,
+    "seenBrier": 0.1661086069740234,
+    "unseenBrier": 0.1332500198140457,
+    "testStart": 1796913060,
+    "training": 205,
+    "validation": 80,
+    "testing": 126,
+    "unseen": [
+      "SOLUSDT"
+    ],
+    "walkForward": [
+      {
+        "until": 1796681460,
+        "train": 114,
+        "test": 49,
+        "brier": 0.1610960262995123,
+        "baseline": 0.19515580932280566
+      },
+      {
+        "until": 1796749860,
+        "train": 163,
+        "test": 48,
+        "brier": 0.14541644770837212,
+        "baseline": 0.13605611803229326
+      },
+      {
+        "until": 1796819160,
+        "train": 204,
+        "test": 53,
+        "brier": 0.19617575187896016,
+        "baseline": 0.20345812205755404
+      }
+    ],
+    "comparison": [
+      {
+        "head": "5",
+        "logistic": 0.17115644912111033,
+        "boosted": 0.1653015515705219,
+        "baseline": 0.18555175490779313
+      },
+      {
+        "head": "10",
+        "logistic": 0.20957267499419757,
+        "boosted": 0.20283864011893532,
+        "baseline": 0.22982897085068413
+      },
+      {
+        "head": "15",
+        "logistic": 0.22689534019571753,
+        "boosted": 0.22612477524469013,
+        "baseline": 0.25709994051160034
+      },
+      {
+        "head": "30",
+        "logistic": 0.22496749542505978,
+        "boosted": 0.22719637551285127,
+        "baseline": 0.2544660916121356
+      },
+      {
+        "head": "invalidation",
+        "logistic": 0.1260386133563608,
+        "boosted": 0.13198554684999825,
+        "baseline": 0.14055175490779304
+      }
+    ],
+    "strict": {
+      "count": 0,
+      "precision": null,
+      "recall": 0,
+      "lead": null
+    }
+  }
+}

@@ -15,7 +15,9 @@ export function topSetups(rows: ScanRow[], grouped = true, related = false, pref
   const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()]
     .sort((a, b) => {
       const priority = preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0
-      return priority || (related ? score(b) - score(a) || b.levelScore - a.levelScore || a.id.localeCompare(b.id) : b.breakoutScore - a.breakoutScore)
+      const shelf = (row: ScanRow) => row.boundaryType === 'horizontal' ? row.structure?.evidence?.shelf?.attacks ?? 0 : 0
+      const testedShelf = preferHorizontal ? Number(shelf(b) >= 3) - Number(shelf(a) >= 3) : 0
+      return priority || testedShelf || (related ? score(b) - score(a) || b.levelScore - a.levelScore || a.id.localeCompare(b.id) : b.breakoutScore - a.breakoutScore)
     })
   if (!grouped) return ranked
   const groups: ScanRow[] = []
