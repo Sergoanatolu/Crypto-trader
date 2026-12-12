@@ -94,7 +94,7 @@ const rejectionLabels: Record<RadarReason, string> = {
   'strong-rejection': 'Остання атака завершилася сильним відкиданням', 'few-attacks': 'Замало недавніх атак на рівень',
 }
 const limitLabels: Record<keyof typeof strictLimits, string> = {
-  freshContacts: 'Мінімум свіжих дотиків', trendTouches: 'Мінімум дотиків похилої',
+  freshContacts: 'Свіжі дотики або повторні підходи', trendTouches: 'Мінімум дотиків похилої',
   widthATR: 'Максимальна ширина рівня, ATR', qualityCoverage: 'Мінімум покриття структури, %',
   pullbackReduction: 'Скорочення відкатів (частка)', trendReduction: 'Скорочення відкатів для похилої (частка)',
   smallerShare: 'Частка відкатів, які меншають', directionShare: 'Частка закриттів у напрямку рівня',
@@ -148,7 +148,7 @@ const labels = {
 
 export function BreakoutScanner({ markets, connection, marketError, onSelect, selectedSymbol, onSelectMarket, children, assistant }: {
   markets: (ScanMarket & { name?: string })[]; connection: string; marketError: string
-  onSelect: (row: ScanRow) => void; children: ReactNode; assistant?: ReactNode
+  onSelect: (row: ScanRow) => void; children: (geometry: typeof analysisConfig, policy: typeof hunterDefaults) => ReactNode; assistant?: ReactNode
   selectedSymbol: string; onSelectMarket: (symbol: string) => void
 }) {
   const [policy, setPolicy, storageError] = useSavedState(hunterPolicyKey, hunterDefaults, decodeHunter)
@@ -337,7 +337,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     const duplicates: Partial<Record<HunterMode, number>> = {}
     for (const stage of hunterModes) {
       const candidates = result[stage].length
-      result[stage] = topSetups(result[stage], true, true, stage === 'READY')
+      result[stage] = topSetups(result[stage], true, true, true)
       duplicates[stage] = candidates - result[stage].length
     }
     const rank = (row: ScanRow) => {
@@ -356,9 +356,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const measurements = focused?.radar ? decisionMeasurements(focused.radar) : {}
   useEffect(() => {
     if (listMode !== 'signals' || !selected) return
-    if (updatedSelection && (updatedSelection.status !== selected.status || updatedSelection.signalId
-      || updatedSelection.level.touchHistory?.valid.length !== selected.level.touchHistory?.valid.length
-      || updatedSelection.level.touchHistory?.pending?.at !== selected.level.touchHistory?.pending?.at)) {
+    if (updatedSelection && updatedSelection !== selected) {
       onSelect(updatedSelection)
     } else if (mode === 'READY' && !focused && !selected.signalId) onSelectMarket(selected.symbol)
   }, [focused, updatedSelection, selected, onSelect, onSelectMarket, listMode, mode])
@@ -430,6 +428,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       data-rest-requests={progress?.requests} data-hot-lag-p95={progress?.hotLagP95} data-bootstrap-ms={progress?.bootstrapMs ?? undefined}>
       {running ? cooldown > now ? `Binance · пауза до ${new Date(cooldown).toLocaleTimeString('uk-UA')}`
         : progress ? `${progress.completed}/${progress.total} · помилок ${progress.failed}` : 'Завантаження закритих свічок…' : 'Сканування зупинено'}
+      {running && <span>{windows.historyHours === 168 ? '7 днів' : `${windows.historyHours} год`} · {policy.minTouches}+ дот. · історія {progress?.historyCoverage?.complete ?? 0}/{markets.length}</span>}
       {marketError || error || storageError ? ` · ${marketError || error || 'Налаштування не збережено'}` : ''}
     </div>
     {configuring && <div className="hunter-settings">
@@ -620,7 +619,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
               <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row)?.toFixed(1) ?? '—'}/100</span>
-              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(row.signalId && row.firstDetectedAt !== undefined ? row.firstDetectedAt * 1000 : isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row) ?? row.signalTime * 1000, now)}
+              <small>{row.level.touches} дот. · {row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(row.signalId && row.firstDetectedAt !== undefined ? row.firstDetectedAt * 1000 : isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row) ?? row.signalTime * 1000, now)}
                 {isWarning(row.status) && row.radar?.orderFlow?.supports && ' · Потік підтримує підхід'}
               </small>
             </button>)}
@@ -628,7 +627,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         </div>
         </>}
       </aside>
-      <div className="hunter-chart" hidden={!showChart}>{children}</div>
+      <div className="hunter-chart" hidden={!showChart}>{children(geometry, policy)}</div>
       <aside className="flow-column" hidden={!showFlow}>
       {assistant}
       <OrderFlowPanel key={selectedSymbol} symbol={selectedSymbol} tick={markets.find((market) => market.symbol === selectedSymbol)?.tickSize}

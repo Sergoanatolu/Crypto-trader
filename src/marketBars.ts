@@ -2,7 +2,8 @@ import { parseKline } from './analysis/runtime.ts'
 import { frameSeconds } from './analysis/config.ts'
 import type { Bar } from './levels.ts'
 import { dayStart, findLevels } from './levels.ts'
-import { closeAt, structureFromSeries } from './analysis/weeklyStructure.ts'
+import { closeAt, structureFromFive } from './analysis/weeklyStructure.ts'
+import type { AnalysisConfig } from './analysis/config.ts'
 
 export async function fetchHuntLevels(symbol: string, signal: AbortSignal, loader = fetchBars) {
   const cutoff = dayStart()
@@ -33,24 +34,20 @@ export async function fetchBars(symbol: string, frame: string, signal: AbortSign
   return rows.map(parseKline)
 }
 
-export async function fetchChartStructure(symbol: string, hours: number, signal: AbortSignal, tickSize?: number) {
-  const at = Math.floor(Date.now() / 1000)
-  const series: Record<string, Bar[]> = {}
-  for (const frame of ['15m', '1H', '4H']) {
-    const step = frameSeconds(frame), end = closeAt(at, step), from = end - Math.floor(hours * 3600 / step) * step
-    let cursor = end
-    const parts: Bar[][] = []
-    while (cursor > from) {
-      const limit = Math.min(499, Math.ceil((cursor - from) / step))
-      const batch = await fetchBars(symbol, frame, signal, cursor * 1000 - 1, limit)
-      if (!batch.length || batch[0].time >= cursor) break
-      parts.unshift(batch)
-      cursor = batch[0].time
-      if (batch.length < limit) break
-    }
-    series[frame] = parts.flat()
+export async function fetchChartStructure(symbol: string, hours: number, signal: AbortSignal, tickSize?: number, cfg?: AnalysisConfig) {
+  const at = closeAt(Date.now() / 1000, 300)
+  const from = closeAt(at, 14400) - hours * 3600
+  let cursor = at
+  const parts: Bar[][] = []
+  while (cursor > from) {
+    const limit = Math.min(499, (cursor - from) / 300)
+    const batch = await fetchBars(symbol, '5m', signal, cursor * 1000 - 1, limit)
+    if (!batch.length || batch[0].time >= cursor) break
+    parts.unshift(batch)
+    cursor = batch[0].time
+    if (batch.length < limit) break
   }
-  return structureFromSeries(series, at, tickSize, undefined, hours)
+  return structureFromFive(parts.flat(), at, tickSize, cfg, hours)
 }
 
 export async function fetchHistoricalContext(symbol: string, frame: string, bars: Bar[], contexts: string[], warmup: number, signal: AbortSignal) {

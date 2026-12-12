@@ -82,9 +82,9 @@ function App() {
     <LearningWorkspace markets={scanMarkets} symbol={selected} row={chartSetup}>{({ assistant }) =>
     <BreakoutScanner markets={scanMarkets} connection={connection} marketError={marketError}
       onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket} assistant={assistant}>
-      <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`}
+      {(geometry, policy) => <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`} geometry={geometry} policy={policy}
         symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice} tickSize={scanMarkets.find((item) => item.symbol === selected)?.tickSize}
-        focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} hunter />
+        focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} hunter />}
     </BreakoutScanner>}
     </LearningWorkspace>
   </main>

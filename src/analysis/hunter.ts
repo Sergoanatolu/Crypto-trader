@@ -1,5 +1,6 @@
 import { frameSeconds, type AnalysisConfig } from './config.ts'
 import { clamp } from './math.ts'
+import { weeklyContacts } from './weeklyTests.ts'
 import type { Direction, Factor, ScanRow, Setup, Zone } from './types.ts'
 
 export const hunterModes = ['NEAR LEVEL', 'READY', 'BREAKOUT', 'RETEST'] as const
@@ -145,7 +146,9 @@ export function dataCurrent(row: ScanRow, now: number) {
 }
 
 export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
-  if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < 2 || row.level.geometricCross) return null
+  if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < policy.minTouches
+    || row.level.geometricCross || row.level.swept) return null
+  if (row.weeklyContext && weeklyContacts(row.level, now / 1000, row.weeklyContext.hours).length < policy.minTouches) return null
   const price = row.livePrice ?? row.price
   const edge = edgeAt(row.level, row.direction, now / 1000)
   const outside = row.direction === 'LONG' ? price > edge : price < edge

@@ -232,12 +232,18 @@ export class PreBreakoutMonitor {
     const front = Math.min(0.5 * multiplier, policy.maxDistancePct)
     const urgent = Math.min(0.2 * multiplier, front)
     const structuralQuality = structuralLevelQuality(row.level)
+    // Measure proximity to the first edge one can approach. Keep the far
+    // edge for crossing, risk and hard distance limits. Otherwise a wider
+    // zone penalizes the score even when price is already testing it.
+    const weeklyShelf = row.weeklyContext && row.boundaryType === 'horizontal'
+    const gapPct = weeklyShelf ? Math.max(0, d.difference - (row.level.high - row.level.low)) / event.price * 100 : d.distancePct
     const values: Record<keyof typeof radarWeights, number | null> = {
       level: structuralQuality.score, compression,
-      proximity: clamp(100 * (1 - Math.max(0, d.distancePct) / (2 * front))),
+      proximity: clamp(100 * (1 - Math.max(0, gapPct) / (2 * front))),
       approach,
       contraction,
-      flow, freeSpace: scoredSpace == null ? null : 100 * scoredSpace / (scoredSpace + Math.max(0.1, minimumSpace)),
+      flow, freeSpace: weeklyShelf && runway !== null ? 100 * runway / (runway + limits.runwayATR)
+        : scoredSpace == null ? null : 100 * scoredSpace / (scoredSpace + Math.max(0.1, minimumSpace)),
     }
     const weight = Object.values(policy.weights).reduce((sum, value) => sum + value, 0)
     const factors = (Object.keys(values) as (keyof typeof values)[]).map((name) => {

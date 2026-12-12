@@ -14,14 +14,23 @@ if (!Number.isFinite(end)) throw new Error('Invalid end timestamp')
 const from = end - (Math.max(...days) + 8) * 86400
 const signal = AbortSignal.timeout(600000)
 const api = 'https://fapi.binance.com/fapi/v1/'
-const response = await fetch(`${api}exchangeInfo`, { signal })
-if (!response.ok) throw new Error(`Exchange information HTTP ${response.status}`)
-const exchange = await response.json()
-const tickSize = Number(exchange.symbols.find((row) => row.symbol === symbol)?.filters.find((filter) => filter.filterType === 'PRICE_FILTER')?.tickSize)
+const offline = process.argv.includes('--cached')
+let tickSize
+if (offline) {
+  const recorded = JSON.parse(readFileSync(`docs/validation/weekly-structure-${symbol.toLowerCase()}.json`, 'utf8'))
+  if (recorded.symbol !== symbol || Date.parse(recorded.through) !== end * 1000) throw new Error('Tick size snapshot mismatch')
+  tickSize = recorded.tickSize
+} else {
+  const response = await fetch(`${api}exchangeInfo`, { signal })
+  if (!response.ok) throw new Error(`Exchange information HTTP ${response.status}`)
+  const exchange = await response.json()
+  tickSize = Number(exchange.symbols.find((row) => row.symbol === symbol)?.filters.find((filter) => filter.filterType === 'PRICE_FILTER')?.tickSize)
+}
 if (!(tickSize > 0)) throw new Error(`No exchange tick size for ${symbol}`)
 mkdirSync('artifacts', { recursive: true })
 const cache = `artifacts/structure-${symbol}-${end}.json`
 if (!existsSync(cache)) {
+  if (offline) throw new Error(`Missing ${cache}`)
   let cursor = end
   const parts = []
   while (cursor > from) {
@@ -37,7 +46,7 @@ if (!existsSync(cache)) {
 const minutes = JSON.parse(readFileSync(cache, 'utf8'))
 if (minutes.length !== (end - from) / 60 || minutes[0].time !== from || minutes.at(-1).time !== end - 60) throw new Error('Incomplete cache')
 let funding
-try {
+if (!offline) try {
   const result = await fetch(`${api}fundingRate?symbol=${symbol}&startTime=${from * 1000}&endTime=${end * 1000 - 1}&limit=1000`, { signal })
   if (result.ok) {
     const rows = await result.json()
@@ -56,10 +65,10 @@ const run = (withStructure) => {
   let snapshots = 0, validLevels = 0, contacts = 0
   const replay = evaluateRadar({ ...input, structureWindows: withStructure ? structureWindows : undefined }, minutes, analysisConfig,
     hunterDefaults, [radarDefaults], { ...scope, weeklyAt: withStructure ? (at) => {
-      const next = closeAt(at, 900)
+      const next = closeAt(at, 300)
       if (next === cutoff) return snapshot
       cutoff = next
-      const observation = Object.fromEntries(Object.entries(contexts).map(([frame, series]) => {
+      const observation = Object.fromEntries(Object.entries({ '5m': bars, ...contexts }).map(([frame, series]) => {
         const step = frameSeconds(frame), endAt = closeAt(next, step)
         const start = Math.max(0, Math.round((endAt - series[0].time - 168 * 3600) / step))
         const finish = Math.max(start, Math.round((endAt - series[0].time) / step))
@@ -74,13 +83,14 @@ const run = (withStructure) => {
       return snapshot
     } : undefined })
   return { computeMs: Math.round(performance.now() - start), snapshots, validLevels, contacts,
-    diagnostics: replay.diagnostics[0], windows: replay.versions[1].windows }
+    diagnostics: replay.diagnostics[0], windows: replay.versions[1].windows, watches: replay.weeklyWatch }
 }
-const baseline = run(false)
-console.log(`Baseline ${baseline.computeMs} ms`)
+const baseline = offline ? JSON.parse(readFileSync(`docs/validation/weekly-structure-${symbol.toLowerCase()}.json`, 'utf8')).weekly : run(false)
 const weekly = run(true)
 const report = { symbol, from: new Date(from * 1000).toISOString(), through: new Date(end * 1000).toISOString(),
   candles: minutes.length, tickSize, fundingRows: funding?.length ?? null, api, baseline, weekly }
-writeFileSync(`docs/validation/weekly-structure-${symbol.toLowerCase()}.json`, JSON.stringify(report, null, 2) + '\n')
+const output = offline ? `artifacts/replay-weekly-${symbol}.json` : `docs/validation/weekly-structure-${symbol.toLowerCase()}.json`
+writeFileSync(output, JSON.stringify(report, null, 2) + '\n')
+console.log('Three-touch horizontal watches', weekly.watches.warnings, 'with crossing in 1–10m', weekly.watches.certainLead1to10)
 console.table(weekly.windows.map((row, i) => ({ days: row.days, oldWarnings: baseline.windows[i].warnings,
   newWarnings: row.warnings, oldCrossings: baseline.windows[i].references, newCrossings: row.references, early: row.certainLead1to10 })))

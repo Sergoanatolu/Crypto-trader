@@ -21,7 +21,7 @@ function decodeLayers(value: unknown) {
   if (Number.isFinite(saved.maxLevels)) result.maxLevels = Math.max(1, Math.min(20, saved.maxLevels!))
   return result
 }
-export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, structureLevel, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; structureLevel?: Zone; focusedOnly?: boolean }) {
+export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, structureLevel, overview, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; structureLevel?: Zone; overview?: Zone[]; focusedOnly?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), [report, setReport] = useState<Report | null>(null)
   const [layers] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
   const focusedOnce = useRef<string | undefined>(undefined)
@@ -35,17 +35,32 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
     window.addEventListener('breakout-market-facts', update)
     return () => window.removeEventListener('breakout-market-facts', update)
   }, [symbol])
-  const snapshot = useRef({ report, layers, focusId, focusSetup, structureLevel })
-  useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup, structureLevel } }, [report, layers, focusId, focusSetup, structureLevel])
+  const snapshot = useRef({ report, layers, focusId, focusSetup, structureLevel, overview })
+  useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup, structureLevel, overview } }, [report, layers, focusId, focusSetup, structureLevel, overview])
   useEffect(() => {
-    if (!focusId || focusedOnce.current === focusId) return
-    const setup = focusSetup ?? report?.setups.find((s) => s.id === focusId)
-    if (!setup) return
-    const index = api.chart.timeScale().timeToIndex(setup.level.anchorTime as UTCTimestamp, true)
-    if (index === null) return
-    focusedOnce.current = focusId
-    api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, index - 20, api.candles.data().length - 300), to: api.candles.data().length + 5 })
-  }, [report, focusId, focusSetup, api])
+    const level = structureLevel ?? focusSetup?.level ?? report?.setups.find((s) => s.id === focusId)?.level
+    const key = structureLevel?.id ?? focusId
+    if (!key || !level) { focusedOnce.current = undefined; return }
+    if (focusedOnce.current === key) return
+    // The initial chart page often starts after the first test. Wait for
+    // the older pages before fitting, and never reset the user's later zoom.
+    let pending = 0
+    const fit = () => {
+      if (!api.active() || focusedOnce.current === key) return
+      const bars = api.candles.data(), first = bars[0]?.time
+      const at = level.touchHistory?.valid.at(-3)?.at ?? level.anchorTime
+      if (typeof first !== 'number' || first > at) return
+      const index = api.chart.timeScale().timeToIndex(at as UTCTimestamp, true)
+      if (index === null || api.chart.timeScale().width() <= 0) return
+      const margin = Math.max(12, Math.ceil((bars.length - index) * 0.04))
+      focusedOnce.current = key
+      api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, Math.min(index - margin, bars.length - 90)), to: bars.length + margin })
+    }
+    const schedule = () => { cancelAnimationFrame(pending); pending = requestAnimationFrame(fit) }
+    schedule()
+    api.candles.subscribeDataChanged(schedule)
+    return () => { cancelAnimationFrame(pending); if (api.active()) api.candles.unsubscribeDataChanged(schedule) }
+  }, [report, focusId, focusSetup, structureLevel, api])
   useEffect(() => {
     if (focusedOnly) return
     const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' })
@@ -93,8 +108,8 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
         ctx.font = '10px monospace'; ctx.fillStyle = color
         ctx.fillText(`${wall.side.toUpperCase()} ${(wall.notional / 1000).toFixed(0)}k USDT`, x + 4, py - 3)
       }
-      const { report: r, layers: l, focusId: focus, focusSetup: focusRow, structureLevel: selectedLevel } = snapshot.current
-      if (r || focusRow || selectedLevel) {
+      const { report: r, layers: l, focusId: focus, focusSetup: focusRow, structureLevel: selectedLevel, overview: nearby } = snapshot.current
+      if (r || focusRow || selectedLevel || nearby?.length) {
         const labelRows: number[] = []
         const y = (price: number) => api.candles.priceToCoordinate(price)
         const x = (time: number) => {
@@ -111,39 +126,76 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
           if (left === null || right === null || top === null || bottom === null) return
           ctx.fillStyle = color; ctx.fillRect(Math.max(0, left), top, Math.max(0, Math.min(w, right) - Math.max(0, left)), bottom - top)
         }
-        const drawTouches = (history: TouchHistory | undefined, color: string) => {
+        const candleX = (time: number) => x(Math.floor(time / api.duration) * api.duration)
+        const drawTouches = (history: TouchHistory | undefined, color: string, high = true, origin = frame) => {
           if (!history) return
-          for (const touch of history.valid) {
-            const px = x(touch.at), py = y(touch.price)
+          const sourceDuration = frameSeconds(origin)
+          const contactX = (touch: { at: number; price: number }) => {
+            if (sourceDuration <= api.duration) return candleX(touch.at)
+            // A 15m wick may belong to the second or third 5m bar. Only
+            // point at a lower-timeframe candle that traded that extreme.
+            const start = api.chart.timeScale().timeToIndex(touch.at as UTCTimestamp, true)
+            if (start === null) return null
+            for (let j = start; j < start + Math.ceil(sourceDuration / api.duration); j++) {
+              const bar = api.candles.dataByIndex(j)
+              if (!bar || typeof bar.time !== 'number' || bar.time >= touch.at + sourceDuration) break
+              if (bar.time >= touch.at && 'high' in bar && (high ? bar.high : bar.low) === touch.price) return x(bar.time)
+            }
+            return null
+          }
+          let lastNumber = -Infinity, lane = 0
+          for (const [index, touch] of history.valid.entries()) {
+            const px = contactX(touch), py = y(touch.price)
             if (px === null || py === null || px < 0 || px > w) continue
             ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI); ctx.fill()
+            if (!focusedOnly || index < history.valid.length - 3) continue
+            lane = px - lastNumber < 22 ? lane + 1 : 0
+            lastNumber = px
+            const cy = Math.max(11, Math.min(h - 11, py + (high ? -1 : 1) * (22 + 20 * lane)))
+            line(px, py, px, cy, color)
+            ctx.save()
+            ctx.fillStyle = '#101514'; ctx.strokeStyle = color; ctx.lineWidth = 1.5
+            ctx.beginPath(); ctx.arc(px, cy, 9, 0, 2 * Math.PI); ctx.fill(); ctx.stroke()
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+            ctx.fillText(String(index + 1), px, cy); ctx.restore()
           }
           if (history.pending) {
-            const px = x(history.pending.at), py = y(history.pending.price)
+            const px = contactX(history.pending), py = y(history.pending.price)
             if (px !== null && py !== null && px >= 0 && px <= w) {
               ctx.strokeStyle = '#e7a96d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.stroke()
               label('Тест триває', px + 8, py + 16, '#e7a96d')
             }
           }
         }
-        if (selectedLevel && selectedLevel.id !== focusRow?.level.id) drawTouches(selectedLevel.touchHistory, '#e7a96d')
         if (!focusedOnly && l.consolidation && r?.consolidation) { const c = r.consolidation; zone(c.start, c.end, c.low, c.high, '#a697de22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Консолідація ${c.score} · ${c.bars} св.`, xx, yy - 5, '#b6a8ec') }
         const compression = focusedOnly ? focusRow?.structure : r?.compression
         if (l.compression && compression && (compression.score >= 60 || focusRow?.status === 'PRE_BREAKOUT' || focusRow?.status === 'IMMINENT')) {
           zone(compression.start, compression.end, compression.low, compression.high, '#e7a96d22')
         }
-        const levels = focusedOnly ? focusRow && !focusRow.level.projection ? [focusRow.level] : [] : r?.levels ?? []
-        if (l.horizontal) for (const z of levels.filter((z) => (z.score >= l.minScore || `${symbol}:${z.id}` === focus) && z.status !== 'INVALIDATED').sort((a, b) => Number(`${symbol}:${b.id}` === focus) - Number(`${symbol}:${a.id}` === focus)).slice(0, l.maxLevels)) {
-          const xx = x(z.anchorTime), yy = y(z.price), upper = y(z.high), lower = y(z.low)
+        const levels = focusedOnly ? selectedLevel ? [selectedLevel] : focusRow ? focusRow.level.projection ? [] : [focusRow.level] : nearby ?? [] : r?.levels ?? []
+        if (focusedOnly || l.horizontal) for (const z of levels.filter((z) => focusedOnly || z.score >= l.minScore && z.status !== 'INVALIDATED').slice(0, l.maxLevels)) {
+          const xx = candleX(z.touchHistory?.valid[0]?.at ?? z.anchorTime), yy = y(z.price), upper = y(z.high), lower = y(z.low)
           if (xx === null || yy === null || upper === null || lower === null || xx > w) continue
           const setup = focusRow ?? r?.setups.find((s) => s.level.id === z.id)
-          const broken = z.breakTime !== null, color = broken ? '#858c88' : setup && ['READY', 'COMPRESSION', 'PRE_BREAKOUT', 'IMMINENT'].includes(setup.status) ? '#e7a96d' : z.kind === 'high' ? '#e46e76' : '#66c49b'
-          const left = Math.max(0, xx), focused = `${symbol}:${z.id}` === focus
-          ctx.fillStyle = color + '12'; ctx.fillRect(left, upper, w - left, lower - upper)
-          const edge = focused && setup ? setup.direction === 'LONG' ? upper : lower : yy
-          line(left, edge, w, edge, color, focused ? 3 : z.score >= 70 ? 2 : 1, broken)
-          if (focused || focusedOnly) drawTouches(z.touchHistory, color)
-          label(`${z.kind === 'high' ? 'Опір' : 'Підтримка'} ${formatPrice(z.price)} · ${z.touches} дот. · ${z.score}${z.roleReversed ? ' · ретест / зміна ролі' : ''}`, left + 6, yy - 4, color)
+          const high = z.originalKind === 'high', broken = z.breakTime !== null || !!z.breakMark
+          const color = setup && ['READY', 'PRE_BREAKOUT', 'IMMINENT'].includes(setup.status) ? '#e7a96d' : high ? '#f18486' : '#66d7ae'
+          const left = Math.max(0, xx), focused = !!(selectedLevel || focusRow) || `${symbol}:${z.id}` === focus
+          const mark = z.breakMark, end = mark && candleX((mark.at - Number(mark.source === 'candle')) / 1000)
+          const right = Math.min(w, end ?? w)
+          if (right < left) continue
+          ctx.fillStyle = color + '19'; ctx.fillRect(left, upper, right - left, lower - upper)
+          line(left, yy, right, yy, color, focused ? 2 : 1, broken)
+          if (focused) line(left, high ? upper : lower, right, high ? upper : lower, color, 1, true)
+          if (focused || focusedOnly) drawTouches(z.touchHistory, color, high, z.frame)
+          const title = high ? 'Опір' : 'Підтримка'
+          label(`${title} ${formatPrice(z.price)} · ${z.touches} дот.${z.roleReversed ? ' · ретест' : ''}`, left + 5, high ? lower + 15 : upper - 5, color)
+          if (selectedLevel && mark && end != null) {
+            const py = y(mark.price)
+            if (py != null) {
+              ctx.fillStyle = '#e7a96d'; ctx.beginPath(); ctx.arc(end, py, 4, 0, 2 * Math.PI); ctx.fill()
+              label(z.confirmedAt === null ? 'Перетин' : 'Пробій', end + 6, py + (high ? -10 : 18), '#e7a96d')
+            }
+          }
         }
         if (focusedOnly && l.trends && focusRow?.level.projection) {
           const level = focusRow.level
@@ -154,7 +206,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
             const first = y(edgeAt(level, dir, level.anchorTime)), last = y(edgeAt(level, dir, until))
             if (left !== null && right !== null && first !== null && last !== null) line(left, first, right, last, color, 2, true)
           }
-          drawTouches(level.touchHistory, color)
+          drawTouches(level.touchHistory, color, level.originalKind === 'high', level.frame)
         }
         if (!focusedOnly && l.trends) for (const t of r?.trends ?? []) {
           const xx = x(t.from), yy = y(t.startPrice), lastX = x(t.to), lastY = y(t.endPrice)
@@ -188,10 +240,11 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
             const timestamp = (mark.source === 'candle' ? mark.at - 1 : mark.at) / 1000
             const candles = api.candles.data(), first = candles[0]?.time, last = candles.at(-1)?.time
             if (typeof first !== 'number' || typeof last !== 'number' || timestamp < first || timestamp >= last + api.duration) continue
-            const xx = x(timestamp), yy = y(mark.price)
+            const xx = candleX(timestamp), yy = y(mark.price)
             if (xx === null || yy === null || xx < 0 || xx > w || yy < 0 || yy > h) continue
             ctx.fillStyle = '#e7a96d'; ctx.beginPath(); ctx.arc(xx, yy, 3, 0, 2 * Math.PI); ctx.fill()
-            const description = s.status === 'RETEST' && mark === eventMark ? 'Ретест' : s.confirmed ? 'Пробій' : 'Перетин'
+            const description = s.status === 'RETEST' && mark === eventMark ? 'Ретест'
+              : s.status === 'FALSE_BREAKOUT' ? 'Хибний пробій' : s.level.confirmedAt != null ? 'Пробій' : 'Перетин'
             const hhmmss = new Date(mark.at).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit', second: '2-digit' })
             label(`${description} · ${mark.source === 'trade' ? 'угода' : mark.source === 'candle' ? 'закриття' : '≈ ціна'} ${hhmmss}`, xx, yy + (s.direction === 'LONG' ? -14 : 19), '#e7a96d')
           }
@@ -201,8 +254,8 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
     }
     render(); return () => cancelAnimationFrame(animation)
   }, [api, symbol, frame, focusedOnly])
-  const selectedMark = focusSetup && breakoutMarker(focusSetup)
-  const history = focusSetup?.level.touchHistory
+  const selectedMark = structureLevel?.breakMark ?? (focusSetup && breakoutMarker(focusSetup))
+  const history = (structureLevel ?? focusSetup?.level)?.touchHistory
   return <canvas ref={canvas} className="technical-canvas" aria-hidden="true"
     data-valid-touches={history?.valid.length} data-pending-touch={history?.pending?.at}
     data-mark-source={selectedMark?.source} data-mark-at={selectedMark?.at} data-mark-price={selectedMark?.price} />

@@ -157,12 +157,28 @@ export class SignalStability {
     this.update(record, { at, status: 'INVALIDATED', reason, score: record.current.score, confirmed: record.current.confirmed })
   }
 
-  refreshTouches(record: SignalLock, bars: Bar[], atr: number[], cfg: AnalysisConfig) {
+  refreshTouches(record: SignalLock, bars: Bar[], atr: number[], cfg: AnalysisConfig, weekly?: Zone) {
     const zone = record.boundary, latest = bars.at(-1), rules = record.touchRules
     if (!latest || !rules || zone.breakTime !== null || terminal(record.current.status) || !zone.touchHistory) return
-    if (zone.frame !== record.initial.frame) return
     const step = frameSeconds(record.initial.frame), decision = latest.time + step
-    if (decision <= record.cursor || bars[0].time > zone.anchorTime) return
+    if (decision <= record.cursor) return
+    if (record.initial.weeklyContext && !zone.projection && weekly?.id === zone.id && weekly.touchHistory
+      && weekly.low === zone.low && weekly.high === zone.high && weekly.price === zone.price && !weekly.swept) {
+      // A weekly anchor may predate every candle in the short WS cache.
+      // Only extend the immutable prefix from the identical parent model.
+      const prior = zone.touchHistory.valid, fresh = weekly.touchHistory
+      if (!prior.every((touch, i) => fresh.valid[i]?.at === touch.at && fresh.valid[i]?.price === touch.price)) return
+      const additional = fresh.valid.slice(prior.length)
+      if (additional.some((touch) => touch.confirmedAt <= record.cursor || touch.confirmedAt > decision
+        || touch.confirmedAt >= (weekly.breakTime ?? Infinity))) return
+      const valid = [...prior, ...additional]
+      record.boundary = { ...zone, touchHistory: { ...fresh, valid }, touches: valid.length, reactions: valid.length,
+        touchTimes: valid.map((touch) => touch.at), lastTouch: valid.at(-1)?.at ?? zone.lastTouch,
+        evidence: weekly.evidence, qualityFactors: weekly.qualityFactors, qualityCoverage: weekly.qualityCoverage, score: weekly.score }
+      this.dirty.set(record.id, record)
+      return
+    }
+    if (zone.frame !== record.initial.frame || bars[0].time > zone.anchorTime) return
     const sign = signOf(record.initial), width = (zone.high - zone.low) / 2
     const center = (time: number) => edgeAt(zone, record.initial.direction, time) - sign * width
     const start = bars.findIndex((bar) => bar.time >= zone.anchorTime)

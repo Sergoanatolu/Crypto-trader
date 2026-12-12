@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { Bar } from '../src/levels.ts'
 import { frameSeconds } from '../src/analysis/config.ts'
 import { aggregateClosed, closeAt, structureFrames, structureFromMinutes, structurePadding } from '../src/analysis/weeklyStructure.ts'
-import { missingMinutes } from '../src/analysis/weeklyHistory.ts'
+import { missingMinutes, missingPages } from '../src/analysis/weeklyHistory.ts'
 import { trackBoundary } from '../src/analysis/boundaries.ts'
 import { analysisConfig } from '../src/analysis/config.ts'
 import type { Zone } from '../src/analysis/types.ts'
@@ -40,6 +40,15 @@ test('a missing minute invalidates its higher bucket and requests only the missi
   bars.splice(3, 0, candle(at + 120))
   assert.equal(missingMinutes(bars, at, at + 600), undefined)
   assert.equal(aggregateClosed(bars, '5m', at + 600, 1)[0].volume, 20)
+})
+
+test('backfill batches skip cached candles, avoid overlapping pages and respect the REST page size', () => {
+  const pages = missingPages([candle(start + 60), candle(start + 600)], start, start + 2000 * 60)
+  assert.deepEqual(pages, [
+    { from: start, end: start + 60 },
+    { from: start + 120, end: start + 600 },
+    { from: start + 660, end: start + 660 + 499 * 60 },
+  ])
 })
 
 test('weekly level retains the origin timeframe and times a lower-timeframe crossing at its actual close', () => {

@@ -18,8 +18,8 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .auto-chart-shell .local-chart-tools { height:44px; overflow-x:auto; white-space:nowrap; }
 .auto-chart-shell { --chart-top:44px; --chart-safe-top:0px; --chart-safe-bottom:0px; }
 .auto-chart-shell.chart-with-structure { --chart-top:80px; }
-.auto-chart-shell .chart-structure-tools { height:36px; }
-.chart-structure-tools select { color:var(--text); background:#1a211d; border:1px solid var(--line); border-radius:3px; }
+.auto-chart-shell .chart-structure-tools { height:36px; color:#b0b9af; font-size:11px; }
+.chart-structure-tools select { color:var(--cream); background:#1a211d; border:1px solid var(--line); border-radius:3px; max-width:270px; }
 .chart-header { display:flex; height:calc(44px + var(--chart-safe-top)); padding-top:var(--chart-safe-top); padding-left:env(safe-area-inset-left, 0px); padding-right:env(safe-area-inset-right, 0px); background:#111313; }
 .chart-header .local-chart-tools { flex:1; min-width:0; }
 .chart-header .local-chart-tools > * { flex-shrink:0; }

@@ -32,5 +32,7 @@ test('duplicate names share the strongest representative, but a crossing project
   assert.equal(relatedLevels(row, same), true)
   assert.equal(relatedLevels(row, disparate), false)
   assert.deepEqual(topSetups([row, same, disparate], true, true).map((item) => item.id), ['better', 'angled'])
+  const horizontal = { ...row, boundaryType: 'horizontal' as const }
+  assert.deepEqual(topSetups([same, horizontal, disparate], true, true, true).map((item) => item.id), [row.id, 'angled'])
   assert.equal(relatedLevels(row, { ...same, direction: 'SHORT' }), false)
 })

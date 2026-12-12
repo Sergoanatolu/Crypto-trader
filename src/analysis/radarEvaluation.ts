@@ -1,6 +1,7 @@
 import type { Bar } from '../levels.ts'
 import { analysisConfig, frameSeconds, type AnalysisConfig } from './config.ts'
 import { analyzeMarket } from './engine.ts'
+import { minutePressure } from './weeklyPressure.ts'
 import { applyHunter, edgeAt, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
 import type { AnalysisInput, ScanRow } from './types.ts'
@@ -102,6 +103,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
   }
   const step = frameSeconds(input.frame), config = applyHunter(cfg, hunter)
   const references = new Map<string, Reference>(), excluded = new Set<string>()
+  const watches = new Map<string, Warning>()
   const monitors = policies.map(() => new PreBreakoutMonitor())
   const diagnostics = policies.map(() => [new Map<string, RadarDecision>(), new Map<string, RadarDecision>()])
   const recentDecisions = new Map<string, RadarDecision[]>()
@@ -185,8 +187,15 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         recentDecisions.delete(id)
         continue
       }
+      const current = input.structureWindows && row.weeklyContext
+        ? minutePressure(row, minutes.slice(Math.max(0, index - 179), index + 1), at / 1000, input.structureWindows, config) : row
       for (const [version, monitor] of monitors.entries()) {
-        const result = monitor.observe(row, event, previous, at, hunter, policies[version], !beforeActivation.has(id))
+        const result = monitor.observe(current, event, previous, at, hunter, policies[version], !beforeActivation.has(id))
+        if (version === 0 && row.weeklyContext && row.boundaryType === 'horizontal'
+          && result?.observation.nearEligible && !watches.has(id) && at >= firstEligible && at < through) {
+          watches.set(id, { id, at, score: result.observation.score, stage: 'NEAR LEVEL', direction: row.direction,
+            boundary: row.boundaryType, price: bar.close, level: row.level.price })
+        }
         if (result && at >= firstEligible && at < through) {
           const bucket = diagnostics[version][Number(at >= splitAt())]
           const choice: RadarDecision = { id, at, inWindow: Boolean(result.observation.inWindow), reasons: beforeActivation.has(id)
@@ -222,6 +231,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
     return { references: items.length, withoutDecision: items.length - decisions.length, filters: summarizeDecisions(decisions) }
   }
   return { from: start, split: middle, through, minutes: minutes.length,
+    weeklyWatch: report(watches, start, through),
     settings: policies, diagnostics: diagnostics.map(([training, validation]) => ({ training: summarizeDecisions(training.values()), validation: summarizeDecisions(validation.values()) })),
     beforeCrossingValidation: { all: beforeCross(controlReferences), successful: beforeCross(successful) },
     versions: warningSets.map((warnings, version) => ({

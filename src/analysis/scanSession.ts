@@ -17,6 +17,7 @@ import { compressionContext, detectCompression, hasDirectionalSwings } from './f
 import { touchATRSeries } from './touches.ts'
 import { levelRejections } from './qualityControl.ts'
 import { runWeeklyHistory, type HistoryCoverage } from './weeklyHistory.ts'
+import { minutePressure } from './weeklyPressure.ts'
 import { structureWindows, type StructureWindows, type WeeklyStructure } from './weeklyStructure.ts'
 export type ScanCommand = {
   type: 'start'
@@ -63,6 +64,17 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const lookup = new Map(jobs.map((job) => [job.key, job])), favorites = new Set(command.favorites)
   const windows = command.structureWindows
   const weekly = new Map<string, WeeklyStructure>(), minuteUpdates = new Map<string, Bar[]>()
+  const minuteModels = new WeakMap<ScanRow, { end: number; row: ScanRow }>()
+  const pressureAt = (candidate: ScanRow, at: number) => {
+    const recent = weekly.get(candidate.symbol)?.recentMinutes
+    if (!windows || !recent || !candidate.weeklyContext || candidate.boundaryType !== 'horizontal') return candidate
+    const end = Math.floor(at / 60) * 60
+    const cached = minuteModels.get(candidate)
+    if (cached?.end === end) return cached.row
+    const row = minutePressure(candidate, recent, end, windows, cfg)
+    if (recent.at(-1)?.time === end - 60) minuteModels.set(candidate, { end, row })
+    return row
+  }
   let historyCoverage: HistoryCoverage | undefined
   const keys = [...new Set([
     ...(windows ? markets.map(({ symbol }) => `${symbol}:1m`) : []),
@@ -135,7 +147,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const timing: { transport: number; processing: number }[] = []
   const emitAlerts = (rows: ScanRow[], now: number) => rows.filter((row) => {
     if (!['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT'].includes(row.status)) return false
-    if (row.level.geometricCross) return false
+    if (row.level.geometricCross || row.level.swept || row.level.touches < policy.minTouches) return false
     if (['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(row.status) && !breakoutCurrent(row, now)) return false
     const key = `${row.id}:${row.status}:${row.confirmed}`
     if (now - (transitions.get(key) ?? 0) < runtimeConfig.alertCooldownMs) return false
@@ -224,7 +236,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const market = liveMarkets.get(event.symbol)
         const facts = liveFacts.get(event.symbol)
         const currentFacts = facts?.book && now - facts.book.receivedAt > 5000 ? { ...facts, book: undefined } : facts
-        const contextual = enrichSetup(candidate, currentFacts, cfg, Math.min(event.at, now))
+        const contextual = enrichSetup(pressureAt(candidate, event.at / 1000), currentFacts, cfg, Math.min(event.at, now))
         const model: ScanRow = { ...candidate, ...contextual, quoteVolume: market?.quoteVolume ?? candidate.quoteVolume }
         const prior = !seeding && previous && (previous.at < event.at || orderedTrade) && event.at - previous.at <= radarPolicy.ttlMs ? previous : undefined
         const result = monitor.observe(model, event, prior, now, policy, radarPolicy, !seeding && !gapGuard.has(key) && !candidate.stabilityModelMissing, trend)
@@ -247,6 +259,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           compressionReasons: observation.compressionRejected, legacyNear: observation.legacyNear })
         const status = observation.stage === 'CROSSED' ? 'BREAKOUT' : observation.stage
         let row: ScanRow = { ...model, status, radar: observation, livePrice: event.price, dataQuality: 'live',
+          compressionScore: observation.factors.find((factor) => factor.name === 'compression')?.value ?? model.compressionScore,
           setupScore: observation.score, readinessFactors: observation.factors, rejected: observation.rejected,
           observedAt: now, checkedAt: now, priceSource: event.source, eventAt: event.at / 1000, signalTime: observation.firstAt / 1000,
           level: { ...model.level, breakMark, geometricCross, distancePct: observation.distancePct, distanceATR: observation.distanceATR } }
@@ -357,6 +370,8 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       pending.push(bar)
       if (pending.length > 60) pending.shift()
       minuteUpdates.set(symbol, pending)
+      const snapshot = weekly.get(symbol)
+      if (snapshot?.recentMinutes) snapshot.recentMinutes = mergeBars(snapshot.recentMinutes, [bar], '1m', 180).bars
     }
     if (!cache.has(key) && !lookup.has(key)) return
     closedAt.set(key, Date.now())
@@ -402,7 +417,11 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
     return [...recent, ...pending]
   }, (symbol, snapshot) => {
     const previous = weekly.get(symbol)
-    if (snapshot) weekly.set(symbol, snapshot)
+    if (snapshot) {
+      if (snapshot.recentMinutes) snapshot.recentMinutes = mergeBars(snapshot.recentMinutes,
+        [...(previous?.recentMinutes ?? []), ...(minuteUpdates.get(symbol) ?? [])].filter((bar) => bar.time >= snapshot.at), '1m', 180).bars
+      weekly.set(symbol, snapshot)
+    }
     else weekly.delete(symbol)
     if (snapshot?.at !== previous?.at) for (const frame of frames) dirty.add(`${symbol}:${frame}`)
   }, (state) => { historyCoverage = state }).catch((error) => {
@@ -465,6 +484,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       reports.set(key, { signature, report })
       let rows: ScanRow[] = []
       for (const setup of report.setups) {
+        if (setup.level.touches < policy.minTouches) continue
         if (isPreBreakout(setup) && failedLive.has(setup.id)) continue
         const contextual = enrichSetup(setup, liveFacts.get(market.symbol), cfg, setup.updatedAt * 1000)
         const enriched = grade(contextual, policy)
@@ -491,6 +511,9 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         rows.push(stability.version(row, last.time + frameSeconds(frame)))
       }
       const previous = previousRows.get(key) ?? []
+      // When the same trade crosses a range and its tested horizontal
+      // boundary, lock the horizontal model before its overlapping aliases.
+      rows.sort((a, b) => Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal'))
       // Do not ship identical closed rows on every global pass. A readiness or
       // data-quality transition still publishes even if the candle is unchanged.
       if (reusable && !stability.entries(key, now).length && previous.length === rows.length && rows.every((row, index) => previous[index]?.id === row.id
@@ -513,9 +536,11 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const contactAtr = hasPreparing ? touchATRSeries(bars, cfg.touchATRPeriod) : atr
         for (const lock of locks) {
           const matching = boundaryRows.get(lock)
-          if (current && !report.issues.length) stability.refreshTouches(lock, bars, contactAtr, cfg)
+          if (current && !report.issues.length) stability.refreshTouches(lock, bars, contactAtr, cfg, matching?.weeklyContext ? matching.level : undefined)
           const structure = matching && context && lock.boundary.breakTime === null
-            ? detectCompression(bars, atr, pivots, lock.boundary, cfg, context) : null
+            ? matching.weeklyContext && matching.boundaryType === 'horizontal'
+              ? pressureAt({ ...matching, level: lock.boundary }, last.time + step).structure ?? null
+              : detectCompression(bars, atr, pivots, lock.boundary, cfg, context) : null
           const structurallyValid = hasDirectionalSwings(structure, lock.initial.direction, atr.at(-1) ?? 0, lock.initial.tickSize)
             && (structure?.evidence?.pullbacks.length ?? 0) >= 2
           if (current && !report.issues.length) stability.closed(lock, bars, atr, structurallyValid)

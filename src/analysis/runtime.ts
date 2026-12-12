@@ -30,7 +30,7 @@ export function relatedLevels(a: ScanRow, b: ScanRow, crossFrame = true) {
 export function topSetups(rows: ScanRow[], grouped = true, related = false, preferHorizontal = false) {
   const score = (row: ScanRow) => isPreBreakout(row) ? row.setupScore ?? 0 : row.confirmationScore ?? 0
   const priority = (a: ScanRow, b: ScanRow) => preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0
-  const ordered = [...rows].sort((a, b) => related ? score(b) - score(a) || b.levelScore - a.levelScore || priority(a, b)
+  const ordered = [...rows].sort((a, b) => related ? priority(a, b) || score(b) - score(a) || b.levelScore - a.levelScore
     || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id) : priority(a, b) || b.breakoutScore - a.breakoutScore)
   const exact = new Set<string>()
   const ranked = ordered.filter((row) => {

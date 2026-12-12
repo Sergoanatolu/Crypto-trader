@@ -11,6 +11,8 @@ import { horizontalLevels } from './horizontal.ts'
 import { compressionContext, detectCompression, detectConsolidation, trendLines } from './formations.ts'
 import { priceDrivesTrendCross } from './breakoutEvidence.ts'
 import { detectorConfig, detectTouches, touchATRSeries } from './touches.ts'
+import { testedLevel, weeklyContacts } from './weeklyTests.ts'
+import { structureFromFive, structureWindows } from './weeklyStructure.ts'
 
 export { scoreFactors } from './scoring.ts'
 
@@ -66,13 +68,18 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     && Math.max(item.low, zone.low - a * 0.5) <= Math.min(item.high, zone.high + a * 0.5)))
     .map((item) => item.frame)
   const attachHTF = (zone: Zone) => withLevelQuality(zone, cfg, { higherFrame: !higher.length ? null : matching(zone).length ? 100 : 0 })
-  report.levels = horizontalLevels(bars, atr, pivots, frame, cfg, tickSize, tickBuffer, contactAtr).map(attachHTF)
+  const windows = input.structureWindows ?? (input.weekly || input.earlyTracking ? structureWindows : undefined)
+  const supplied = input.weekly && input.weekly.at <= decision && decision - input.weekly.at <= 1800 ? input.weekly : undefined
+  const weekly = supplied ?? (frame === '5m' && windows && bars.length >= windows.historyHours * 12
+    ? structureFromFive(bars, decision, tickSize, cfg, windows.historyHours) : undefined)
+  const fullFive = frame === '5m' && weekly && weekly.fiveMinuteCount === weekly.hours * 12 && weekly.at === decision && windows
+  const horizontals = fullFive ? weekly.levels.filter((zone) => zone.frame === frame)
+    : horizontalLevels(bars, atr, pivots, frame, cfg, tickSize, tickBuffer, contactAtr)
+  report.levels = horizontals.map(attachHTF)
   report.trends = trendLines(bars, atr, pivots, cfg, input.earlyTracking ? decision - step * cfg.model.radar.projectionBars : undefined, tickSize, contactAtr)
   report.consolidation = detectConsolidation(bars, atr, frame, cfg, tickSize, contactAtr)
   const policy = input.hunterPolicy ?? hunterDefaults
   const boundaries: [Zone, BoundaryType, number?][] = report.levels.map((zone) => [zone, 'horizontal'])
-  const weekly = input.weekly && input.weekly.at <= decision && decision - input.weekly.at <= 1800 ? input.weekly : undefined
-  const windows = input.structureWindows
   const compressionCfg = windows && weekly ? { ...cfg, compressionWindow: Math.max(cfg.pivotRadius * 2 + 1,
     Math.ceil(Math.min(windows.setupHours * 60, windows.pressureMinutes) * 60 / step)) } : cfg
   const preparationCfg = windows && weekly ? { ...cfg, compressionWindow: Math.min(bars.length,
@@ -83,11 +90,19 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     low: bars.reduce((value, bar) => Math.min(value, bar.low), weekly?.low ?? Infinity) }
   if (weekly && windows && step <= 900) {
     for (const zone of weekly.levels) {
-      if (zone.projection || zone.breakTime !== null || zone.touches < policy.minTouches
-        || decision - zone.lastTouch > windows.mediumHours * 3600) continue
-      const repeated = boundaries.some(([other]) => other.originalKind === zone.originalKind && other.breakTime === null
+      if (zone.projection || zone.breakTime !== null || fullFive && zone.frame === frame
+        || !testedLevel(zone, decision, weekly.hours, cfg, policy.minTouches, policy.minHistoryBars)) continue
+      const repeated = boundaries.findIndex(([other]) => other.originalKind === zone.originalKind && other.breakTime === null
         && Math.abs(other.price - zone.price) <= Math.min(other.high - other.low, zone.high - zone.low) / 2)
-      if (!repeated) boundaries.push([trackBoundary(zone, bars, atr, cfg, tickSize * tickBuffer, frame), zone.formationOrigin === 'range' ? 'range' : 'horizontal'])
+      if (repeated >= 0) {
+        const other = boundaries[repeated][0]
+        if (testedLevel(other, decision, weekly.hours, cfg, policy.minTouches, policy.minHistoryBars)
+          && other.touches >= zone.touches && other.score >= zone.score) continue
+        boundaries.splice(repeated, 1)
+      }
+      const tracked = weekly.at === decision && frame === zone.frame ? zone
+        : trackBoundary(zone, bars, atr, cfg, tickSize * tickBuffer, frame)
+      boundaries.push([tracked, zone.formationOrigin === 'range' ? 'range' : 'horizontal'])
     }
   }
   if (input.earlyTracking) report.modelRejections = []
@@ -96,14 +111,24 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   }
   const add = (zone: Zone, boundaryType: BoundaryType, rangeScore = 0) => {
     const edge = edgeAt(zone, zone.originalKind === 'high' ? 'LONG' : 'SHORT', decision)
-    const contacts = zone.touchHistory?.valid.filter((touch) => touch.confirmedAt <= decision) ?? []
+    const contacts = weekly && windows ? weeklyContacts(zone, decision, weekly.hours)
+      : zone.touchHistory?.valid.filter((touch) => touch.confirmedAt <= decision) ?? []
     const freshContacts = contacts.filter((touch) => decision - touch.at <= (windows && weekly ? windows.freshnessHours * 3600 : cfg.compressionWindow * step)).length
     const geometryValid = contacts.length > 0 && mean(contacts.map((touch) => touch.deviation)) <= cfg.touchGeometry
     zone = { ...zone, evidence: { validContacts: contacts.length, freshContacts, widthATR: (zone.high - zone.low) / a, geometryValid },
       distancePct: Math.abs(price - edge) / price * 100, distanceATR: Math.abs(price - edge) / a }
     if (zone.status === 'INVALIDATED') { rejectModel(zone.id, 'invalid-level'); return }
+    if (zone.swept) { rejectModel(zone.id, 'already-crossed'); return }
     if (zone.touches < cfg.minTouches) { rejectModel(zone.id, 'touches'); return }
     if (!geometryValid) { rejectModel(zone.id, 'touch-geometry'); return }
+    if (weekly && windows) {
+      if (contacts.length < policy.minTouches) { rejectModel(zone.id, 'contact-history'); return }
+      if (zone.breakTime === null && decision - zone.lastTouch > windows.mediumHours * 3600
+        && zone.distanceATR > cfg.nearATR) { rejectModel(zone.id, 'stale-contacts'); return }
+      if (!testedLevel(zone, decision, weekly.hours, cfg, policy.minTouches, policy.minHistoryBars)) {
+        rejectModel(zone.id, 'level-history'); return
+      }
+    }
     if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) { rejectModel(zone.id, 'already-crossed', true); return }
     if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
       rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range', true); return

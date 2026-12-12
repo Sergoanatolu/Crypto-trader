@@ -23,8 +23,13 @@ async function provider(context: BrowserContext, options: { count?: number; sock
     const frame = url.searchParams.get('interval') ?? '5m', seconds = Number.parseInt(frame) * (frame.endsWith('h') ? 3600 : frame.endsWith('d') ? 86400 : frame.endsWith('w') ? 604800 : 60)
     if (frame === '1m' && url.searchParams.has('startTime')) options.onWeekly?.()
     const last = Math.floor(Number(url.searchParams.get('endTime') ?? Date.now()) / 1000 / seconds) * seconds
-    if (frame === '5m' && !url.searchParams.has('endTime') && url.searchParams.get('symbol') === 'BTCUSDT') options.onBase?.(fixture.bars.map((bar: Bar, i: number) => ({ ...bar, time: last - (498 - i) * seconds })))
-    return route.fulfill({ json: fixture.bars.map((b: Record<string, number>, i: number) => [(last - (498 - i) * seconds) * 1000, b.open, b.high, b.low, b.close, b.volume, 0, 0, 0, b.volume * 0.55]) })
+    const base = frame === '5m' && !url.searchParams.has('endTime') && url.searchParams.get('symbol') === 'BTCUSDT'
+    // End the crossing fixture while the 47,335 support is still intact.
+    // At the very end only a range aligned to certain 20m clock phases remains.
+    const data = base && options.onBase ? fixture.bars.slice(0, -2) : fixture.bars
+    const timestamp = (i: number) => last - (data.length - 1 - i) * seconds
+    if (base) options.onBase?.(data.map((bar: Bar, i: number) => ({ ...bar, time: timestamp(i) })))
+    return route.fulfill({ json: data.map((b: Record<string, number>, i: number) => [timestamp(i) * 1000, b.open, b.high, b.low, b.close, b.volume, 0, 0, 0, b.volume * 0.55]) })
   })
 }
 test('structure coverage survives scanner restart and the chart can switch periods', async ({ context, page }) => {
@@ -135,7 +140,7 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   const policy = { ...hunterDefaults, distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0, minTouches: 2, readiness: 0, freeSpace: 0, minVolume: 0 }
   const report = analyzeMarket({ bars: base, now, symbol: 'BTCUSDT', frame: '5m', earlyTracking: true, hunterPolicy: policy })
   const closed = base.filter((bar) => (bar.time + 300) * 1000 <= now)
-  const model = report.setups.find((row) => row.boundaryType !== 'trend' && isPreBreakout(row) && row.levelScore >= 20
+  const model = report.setups.find((row) => row.boundaryType === 'horizontal' && row.level.price === 47335 && isPreBreakout(row) && row.levelScore >= 20
     && row.level.distancePct < 1 && beforeBoundaryCenter(row, row.price, now / 1000)
     && !priorImpulse(row, closed, 300) && !crossedInBars(row, closed, 300))!
   expect(model).toBeDefined()

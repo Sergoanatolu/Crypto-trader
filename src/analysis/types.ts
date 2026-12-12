@@ -4,6 +4,7 @@ export type Strategy = 'compression' | 'range' | 'retest' | 'failed' | 'trend' |
 export type Direction = 'LONG' | 'SHORT'
 export type Pivot = { index: number; time: number; confirmedAt: number; price: number; kind: 'high' | 'low'; atr: number }
 export type Zone = {
+  swept?: boolean
   id: string; price: number; low: number; high: number; kind: 'high' | 'low'; originalKind: 'high' | 'low';
   createdAt: number; anchorTime: number; lastTouch: number; touches: number; reactions: number;
   volumeRatio: number; score: number; status: Status; roleReversed: boolean;

@@ -6,7 +6,8 @@ import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, 
 import type { RadarReason } from '../analysis/radarDiagnostics.ts'
 import type { Setup } from '../analysis/types.ts'
 import type { Bar } from '../levels.ts'
-import { closeAt, structureFromSeries, structureWindows, type WeeklyStructure } from '../analysis/weeklyStructure.ts'
+import { closeAt, levelFrames, structureFromSeries, structureWindows, type WeeklyStructure } from '../analysis/weeklyStructure.ts'
+import { minutePressure } from '../analysis/weeklyPressure.ts'
 
 export const learningFrames = ['1m', '5m', '15m', '1H', '4H', '1D'] as const
 export const horizons = [1, 3, 5, 10, 15, 30, 60] as const
@@ -123,13 +124,12 @@ export function* learnPatterns(symbol: string, series: Record<string, Bar[]>, bt
         const data = series[tf] ?? [], to = upperBound(data, cutoff - frameSeconds(tf) + 1)
         return { frame: tf, bars: data.slice(Math.max(0, to - analysisConfig.history), to) }
       })
-      const quarter = closeAt(cutoff, 900)
-      if (weeklyAt !== quarter) {
-        weeklyAt = quarter
-        weekly = structureFromSeries(Object.fromEntries(['15m', '1H', '4H'].map((tf) => {
-          const data = series[tf] ?? [], end = closeAt(quarter, frameSeconds(tf))
+      if (weeklyAt !== cutoff) {
+        weeklyAt = cutoff
+        weekly = structureFromSeries(Object.fromEntries(levelFrames.map((tf) => {
+          const data = series[tf] ?? [], end = closeAt(cutoff, frameSeconds(tf))
           return [tf, data.slice(upperBound(data, end - structureWindows.historyHours * 3600), upperBound(data, end))]
-        })), quarter, tickSize)
+        })), cutoff, tickSize)
       }
       const report = analyzeMarket({ symbol, frame, bars, now: cutoff * 1000, higherSeries: context, tickSize,
         earlyTracking: true, hunterPolicy: hunterDefaults, weekly, structureWindows }, analysisConfig)
@@ -152,14 +152,15 @@ export function* learnPatterns(symbol: string, series: Record<string, Bar[]>, bt
           freshUntil: (cutoff + step) * 1000, takerImbalance: report.takerImbalance }
         const first = { symbol, at: cutoff * 1000, price: previous.close, source: 'replay' as const }
         const second = { symbol, at: at * 1000, price: current.close, source: 'replay' as const }
-        monitor.observe(scannerRow, first, undefined, first.at, hunterDefaults, radarDefaults)
-        const observed = monitor.observe(scannerRow, second, first, second.at, hunterDefaults, radarDefaults)?.observation
+        monitor.observe(minutePressure(scannerRow, closed, cutoff, structureWindows, analysisConfig), first, undefined, first.at, hunterDefaults, radarDefaults)
+        const candidate = minutePressure(scannerRow, closed, at, structureWindows, analysisConfig)
+        const observed = monitor.observe(candidate, second, first, second.at, hunterDefaults, radarDefaults)?.observation
         if (!observed || observed.crossedAt !== undefined) continue
         const reasons = observed.nearRejected ?? ['invalid-level' as const]
         const validity = reasons.length ? 'weak' : 'valid'
         const qualityId = `${id}:quality:${validity}`
         if (seen.has(qualityId)) continue
-        const pattern = makePattern(row, at, current.close, market)
+        const pattern = makePattern(candidate, at, current.close, market)
         const item = labelPattern({ ...pattern, id: qualityId, quality: { validity, reasons }, screenReady: isWarning(observed.stage) }, future)
         if (item) { seen.add(qualityId); batch.push({ ...item, context: bars.slice(-32) }) }
       }

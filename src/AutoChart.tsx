@@ -2,10 +2,13 @@ import type { Setup } from './analysis/types'
 import { TechnicalOverlay } from './TechnicalOverlay'
 import { ChartRuler } from './ChartRuler'
 import { fetchBars, fetchChartStructure } from './marketBars'
-import type { WeeklyStructure } from './analysis/weeklyStructure'
+import { closeAt, structureFromFive, type WeeklyStructure } from './analysis/weeklyStructure'
+import { testedLevel } from './analysis/weeklyTests'
+import { applyHunter, hunterDefaults, type HunterPolicy } from './analysis/hunter'
+import { analysisConfig, type AnalysisConfig } from './analysis/config'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
 import { findStructureLevels } from './structureLevels'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries } from 'lightweight-charts'
 import type { ISeriesApi, UTCTimestamp } from 'lightweight-charts'
 import { findLevels, kyivDay } from './levels'
@@ -21,8 +24,9 @@ import { useSavedState } from './useSavedState'
 import { defaultTimeframes, decodeTimeframes } from './timeframes'
 
 const frames = defaultTimeframes
+const displayBoundary = (value: number, tick?: number) => formatPrice(tick && tick > 0 ? Math.round(value / tick) * tick : value)
 
-export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, hunter = false }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; hunter?: boolean }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, hunter = false, geometry = analysisConfig, policy = hunterDefaults }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; hunter?: boolean; geometry?: AnalysisConfig; policy?: HunterPolicy }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -83,35 +87,37 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
   const [frame, setFrame] = useState(() => initialFrame ?? (visibleFrames.includes('5m') ? '5m' : visibleFrames[0]))
   const [historyHours, setHistoryHours] = useState(168)
   const [marketStructure, setMarketStructure] = useState<{ symbol: string; hours: number; snapshot?: WeeklyStructure }>()
-  const [selectedStructure, setSelectedStructure] = useState('')
+  const [chartBars, setChartBars] = useState<{ symbol: string; hours: number; bars: Bar[] }>()
+  const [selection, selectLevel] = useState({ id: '', focusId })
+  const cfg = useMemo(() => applyHunter(geometry, policy), [geometry, policy])
   useEffect(() => {
-    if (!hunter) return
+    if (!hunter || frame === '5m') return
     const controller = new AbortController()
     const refresh = () => {
-      void fetchChartStructure(symbol, historyHours, controller.signal, tickSize).then((snapshot) => {
+      void fetchChartStructure(symbol, historyHours, controller.signal, tickSize, cfg).then((snapshot) => {
         if (!controller.signal.aborted) setMarketStructure({ symbol, hours: historyHours, snapshot })
       }).catch(() => {
         if (!controller.signal.aborted) setMarketStructure({ symbol, hours: historyHours })
       })
     }
     refresh()
-    const timer = setInterval(refresh, 900000)
+    const timer = setInterval(refresh, 300000)
     return () => { clearInterval(timer); controller.abort() }
-  }, [hunter, symbol, historyHours, tickSize])
-  const snapshot = marketStructure?.symbol === symbol && marketStructure.hours === historyHours ? marketStructure.snapshot : undefined
-  const chartZones = snapshot?.levels.filter((zone) => !zone.projection && zone.score >= 45
-    && !['FALSE_BREAKOUT', 'INVALIDATED'].includes(zone.status)).slice(0, 6)
-  const zone = chartZones?.find((candidate) => candidate.id === selectedStructure)
-  const focused = focusSetup?.symbol === symbol ? focusSetup : undefined
-  useEffect(() => {
-    if (!drawingApi?.active() || !snapshot || !hunter) return
-    const zones = snapshot.levels.filter((level) => !level.projection && level.score >= 45 && !['FALSE_BREAKOUT', 'INVALIDATED'].includes(level.status)).slice(0, 6)
-    const lines = zones.flatMap((level) => [level.low, level.high].map((price, index) => drawingApi.candles.createPriceLine({
-      price, color: level.kind === 'high' ? '#c38d54' : '#459f93', lineWidth: 1, lineStyle: 2, axisLabelVisible: index === 0,
-      title: index === 0 ? `${level.frame} · ${level.touches}` : '',
-    })))
-    return () => { if (drawingApi.active()) lines.forEach((line) => drawingApi.candles.removePriceLine(line)) }
-  }, [drawingApi, snapshot, hunter])
+  }, [hunter, symbol, historyHours, tickSize, cfg, frame])
+  const source = frame === '5m' ? chartBars : marketStructure
+  const snapshot = useMemo(() => {
+    if (!source || source.symbol !== symbol || source.hours !== historyHours) return
+    if ('bars' in source) return structureFromFive(source.bars, (source.bars.at(-1)?.time ?? 0) + 300, tickSize, cfg, historyHours)
+    return source.snapshot
+  }, [source, symbol, historyHours, tickSize, cfg])
+  const chartZones = useMemo(() => snapshot?.levels.filter((z) => !z.projection && z.score >= policy.minNearQuality
+    && testedLevel(z, snapshot.at, historyHours, cfg, policy.minTouches, policy.minHistoryBars))
+    .sort((a, b) => Number(a.breakTime !== null) - Number(b.breakTime !== null)
+      || (b.breakTime ?? 0) - (a.breakTime ?? 0) || a.distancePct - b.distancePct || b.score - a.score), [snapshot, historyHours, cfg, policy])
+  const zone = chartZones?.find((candidate) => candidate.id === selection.id && selection.focusId === focusId)
+  const focused = !zone && focusSetup?.symbol === symbol ? focusSetup : undefined
+  const overview = useMemo(() => ['high', 'low'].flatMap((kind) => chartZones?.find((level) =>
+    level.originalKind === kind && level.breakTime === null) ?? []), [chartZones])
   const [editingFrames, setEditingFrames] = useState(false)
   const timeframeSettings = useRef<HTMLDivElement>(null)
   const timeframeButton = useRef<HTMLButtonElement>(null)
@@ -207,15 +213,25 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     }
     rebuildCurrent.current = () => { rebuildLevels(); refreshInsights(); if (visible.current && historyReady && analysisBars.length < 2200) void loadOlder() }
     setSelectedLevel(null)
-    const chart = createChart(container.current, {
-      autoSize: true,
+    const host = container.current
+    const chart = createChart(host, {
+      width: host.clientWidth, height: host.clientHeight,
       localization: { priceFormatter: formatPrice },
       layout: { background: { type: ColorType.Solid, color: '#111313' }, textColor: '#aaa69b' },
       grid: { vertLines: { color: '#242725' }, horzLines: { color: '#242725' } },
       rightPriceScale: { borderColor: '#282a29', scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { timeVisible: true, borderColor: '#282a29', rightOffset: 12 },
+      timeScale: { timeVisible: true, borderColor: '#282a29', rightOffset: 12, minBarSpacing: hunter ? 0.02 : 0.5 },
       crosshair: { mode: 0 },
     })
+    // Resize outside the observer notification, after the panel has settled.
+    let nextResize = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(nextResize)
+      nextResize = requestAnimationFrame(() => {
+        if (!stopped && host.clientWidth && host.clientHeight) chart.resize(host.clientWidth, host.clientHeight)
+      })
+    })
+    observer.observe(host)
     const candles = chart.addSeries(CandlestickSeries, { upColor: '#66c49b', downColor: '#dc7e79', borderVisible: false, wickUpColor: '#66c49b', wickDownColor: '#dc7e79' })
     const handleLevelClick: Parameters<typeof chart.subscribeClick>[0] = (event) => {
       const point = event.point
@@ -244,6 +260,13 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
       const baseline = closed.slice(0, -1).reduce((sum, bar) => sum + bar.volume, 0) / 20
       setDisplayRVOL(closed.length === 21 && baseline > 0 ? closed.at(-1)!.volume / baseline : null)
     }
+    const from = () => closeAt(Date.now() / 1000, 14400) - historyHours * 3600
+    const keepBars = Math.max(6000, historyHours * 12 + 48)
+    const publishHistory = () => {
+      if (hunter && frame === '5m' && !stopped && (historyEnded || firstChartTime <= from())) {
+        setChartBars({ symbol, hours: historyHours, bars: analysisBars })
+      }
+    }
     const loadOlder = async () => {
       if (stopped || !historyReady || loadingOlder || historyEnded) return
       loadingOlder = true
@@ -260,16 +283,17 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
           candles.setData([...older.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })), ...current])
           if (volume) volume.setData([...older.map(volumePoint), ...volume.data()])
           firstChartTime = older[0].time
-          analysisBars = [...new Map([...older, ...analysisBars].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-6000)
+          analysisBars = [...new Map([...older, ...analysisBars].map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time).slice(-keepBars)
           rebuildLevels(); refreshInsights()
           if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length })
         }
         historyEnded = batch.length < 1000 || older.length === 0
+        publishHistory()
       } catch {
         // Scrolling left again retries failed history requests.
       } finally {
         loadingOlder = false
-        if (advanced && !stopped && !historyEnded && (hunter ? firstChartTime > Date.now() / 1000 - historyHours * 3600 : visible.current && analysisBars.length < 2200)) void loadOlder()
+        if (advanced && !stopped && !historyEnded && (hunter ? firstChartTime > from() : visible.current && analysisBars.length < 2200)) void loadOlder()
       }
     }
     const handleVisibleRange = () => {
@@ -295,7 +319,8 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
           onPrice(symbol, bar.close)
           livePrice = bar.close
           if (k.x === true) {
-            analysisBars = [...analysisBars.filter((existing) => existing.time !== bar.time), bar].sort((a, b) => a.time - b.time).slice(-6000)
+            analysisBars = [...analysisBars.filter((existing) => existing.time !== bar.time), bar].sort((a, b) => a.time - b.time).slice(-keepBars)
+            publishHistory()
             rebuildLevels()
             refreshInsights()
           }
@@ -336,6 +361,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
         firstChartTime = all[0].time
         historyReady = true
         analysisBars = all.filter((bar) => (bar.time + duration) * 1000 <= Date.now())
+        publishHistory()
         rebuildLevels()
         const frameDurations = [{ frame: '1H', seconds: 3600 }, { frame: '4H', seconds: 14400 }, { frame: '1D', seconds: 86400 }].filter((entry) => entry.seconds > duration)
         unavailableFrames = frameDurations.map((entry) => entry.frame)
@@ -353,13 +379,13 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
         chart.timeScale().setVisibleLogicalRange({ from: all.length - count, to: all.length + 5 })
 
         startSocket()
-        if (hunter ? firstChartTime > Date.now() / 1000 - historyHours * 3600 : visible.current && analysisBars.length < 2200) void loadOlder()
+        if (hunter ? firstChartTime > from() : visible.current && analysisBars.length < 2200) void loadOlder()
       } catch {
         if (!stopped) { setError(true); setLoading(false) }
       }
     }
     void load()
-    return () => { stopped = true; rebuildCurrent.current = () => {}; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
+    return () => { stopped = true; observer.disconnect(); cancelAnimationFrame(nextResize); rebuildCurrent.current = () => {}; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
   }, [symbol, frame, day, retry, onPrice, hunter, historyHours])
 
   const identity = `${symbol}-${frame}-${day}-${retry}`
@@ -375,16 +401,17 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
       </button>
     </div>
     {hunter && <div className="local-chart-tools chart-structure-tools" aria-label="Структура ринку">
-      <label>Історія <select aria-label="Глибина історії" value={historyHours} onChange={(event) => { setHistoryHours(Number(event.target.value)); setSelectedStructure('') }}>
+      <label>Історія <select aria-label="Глибина історії" value={historyHours} onChange={(event) => { setHistoryHours(Number(event.target.value)); selectLevel({ id: '', focusId }) }}>
         <option value={24}>24 год</option><option value={72}>3 дні</option><option value={168}>7 днів</option>
         <option value={336}>14 днів</option><option value={720}>30 днів</option>
       </select></label>
-      {!!chartZones?.length && <select aria-label="Значущі рівні" value={zone?.id ?? ''} onChange={(event) => setSelectedStructure(event.target.value)}>
-        <option value="">Значущі рівні</option>
-        {chartZones.map((level) => <option key={level.id} value={level.id}>{level.frame} · {level.kind === 'high' ? 'Опір' : 'Підтримка'} · {formatPrice(level.price)}</option>)}
+      {!!chartZones?.length && <select aria-label="Значущі рівні" value={zone?.id ?? ''} onChange={(event) => selectLevel({ id: event.target.value, focusId })}>
+        <option value="">{focusSetup ? 'Сигнал сканера' : `Рівні · ${policy.minTouches}+ дот.`}</option>
+        {chartZones.map((level) => <option key={level.id} value={level.id}>{level.originalKind === 'high' ? 'LONG' : 'SHORT'} · {formatPrice(level.price)} · {level.touches} дот. · {level.frame}{level.breakTime !== null ? ' · перетин' : ''}</option>)}
       </select>}
-      {zone && <span>{formatPrice(zone.low)}–{formatPrice(zone.high)} · {zone.touches} дотиків · {Math.floor((snapshot!.at - zone.createdAt) / 3600)} год</span>}
-      {!zone && focused && <span title={focused.structure?.reasons.join(' · ')}>{focused.level.frame} · {focused.level.touches} дотиків · підтиснення {Math.round(focused.compressionScore)}/100
+      {!chartZones?.length && !focused && <span>{snapshot ? `Немає рівнів із ${policy.minTouches}+ дотиками` : source?.hours === historyHours ? 'Історія неповна' : 'Перевірка дотиків…'}</span>}
+      {zone && <span>{zone.breakTime === null ? zone.originalKind === 'high' ? 'Опір' : 'Підтримка' : zone.confirmedAt === null ? 'Перетин' : 'Пробій'} · {displayBoundary(zone.low, tickSize)}–{displayBoundary(zone.high, tickSize)} · {Math.floor((snapshot!.at - zone.anchorTime) / 3600)} год</span>}
+      {focused && <span title={focused.structure?.reasons.join(' · ')}>{focused.direction} · {formatPrice(focused.level.price)} · {focused.level.touches} дот. · підтиснення {Math.round(focused.compressionScore)}/100
         {' · '}{focused.level.distancePct.toFixed(2)}% до межі
         {focused.scenario?.target != null && ` · перешкода ${formatPrice(focused.scenario.target)}`}
         {focused.scenario && ` · інвалідація ${formatPrice(focused.scenario.invalidation)}`}</span>}
@@ -401,7 +428,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     {hunter && <span className="hunter-rvol">Volume / RVOL {displayRVOL?.toFixed(2) ?? 'N/A'}</span>}
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
-    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} structureLevel={zone} />}
+    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focused} structureLevel={zone} overview={overview} />}
     {drawingApi?.identity === identity && <ChartRuler key={identity} api={drawingApi} shell={shell} container={container} />}
     {(!hunter || showDrawing) && drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>
