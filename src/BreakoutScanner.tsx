@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
-import { scanFrames } from './analysis/config'
-import { appendRecords, readRecords, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
+import { frameSeconds, scanFrames } from './analysis/config'
+import { appendRecords, readActiveLocks, readRecords, readSignalLock, saveSignalLocks, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
+import type { Invalidation, SignalLock } from './analysis/signalStability'
 import { decodeRadar, isWarning, radarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
 import { summarizeRadar } from './analysis/radarJournal'
 import { requiredFilters, type RadarReason, type summarizeDecisions } from './analysis/radarDiagnostics'
@@ -27,7 +28,7 @@ type Progress = {
 }
 type Result = {
   type: 'result'; symbol: string; frame: string; rows: ScanRow[]; alerts: ScanRow[]
-  records: { snapshots: SignalSnapshot[]; events: SignalEvent[] }; outcomes: SignalOutcome[]; radar?: RadarRecord[]; issues?: string[]
+  records: { snapshots: SignalSnapshot[]; events: SignalEvent[] }; outcomes: SignalOutcome[]; radar?: RadarRecord[]; issues?: string[]; stability?: SignalLock[]
 }
 type WorkerMessage = Progress | Result | { type: 'error'; message: string } | { type: 'cooldown'; until: number }
 const alertStages: Status[] = ['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT']
@@ -54,7 +55,14 @@ const modeLabels: Record<HunterMode, string> = {
 const statusLabels: Partial<Record<Status, string>> = {
   WATCHING: 'Спостереження', APPROACHING: 'Наближення', PRE_BREAKOUT: 'Підготовка', IMMINENT: 'Впритул до межі',
   LATE: 'Запізно', BREAKOUT: 'Перетин межі', CONFIRMED: 'Підтверджений пробій', RETEST: 'Ретест', FALSE_BREAKOUT: 'Хибний пробій',
+  INVALIDATED: 'Втратила актуальність',
 }
+const invalidations: Record<Invalidation, string> = {
+  'structure-broken': 'Ціна порушила останній опорний екстремум', 'structure-lost': 'Два закриття без валідної структури',
+  'projection-expired': 'Строк похилої межі минув', 'returned-through-zone': 'Ціна повернулася за межу пробою',
+  'episode-expired': 'Строк спостереження минув',
+}
+const historyTime = (at: number) => new Date(at).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv' })
 const rejectionLabels: Record<RadarReason, string> = {
   'no-quote': 'Ще немає живої ціни', 'stale-model': 'Застаріла модель рівня', 'stale-quote': 'Застаріла ціна',
   'invalid-level': 'Невалідний рівень', 'stream-gap': 'Відновлення потоку', 'projection-expired': 'Строк похилої межі минув',
@@ -72,6 +80,9 @@ const rejectionLabels: Record<RadarReason, string> = {
   'blocked-entry': 'Наступний рівень перекриває буфер пробою',
   'early-obstacle': 'Щільність стакана в межах 0,5 ATR після пробою',
   'unknown-runway': 'Вільний простір не можна оцінити',
+  'direction-swings': 'Локальні мінімуми не зростають або локальні максимуми не знижуються',
+  'moving-away': 'Ціна активно віддаляється від рівня',
+  'stability-pending': 'Чекаємо другого незалежного оновлення',
 }
 const limitLabels: Record<keyof typeof strictLimits, string> = {
   freshContacts: 'Мінімум свіжих дотиків', trendTouches: 'Мінімум дотиків похилої',
@@ -144,6 +155,11 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [now, setNow] = useState(Date.now)
   const [entries, setEntries] = useState<Record<string, ScanRow[]>>({})
   const [selected, setSelected] = useState<ScanRow | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyPage, setHistoryPage] = useState(0)
+  const [recentSignals, setRecentSignals] = useState<SignalLock[]>([])
+  const [historySignal, setHistorySignal] = useState<SignalLock>()
+  const writes = useRef(Promise.resolve())
   const [notice, setNotice] = useState<ScanRow | null>(null)
   const [scroll, setScroll] = useState(0)
   const [configuring, setConfiguring] = useState(false)
@@ -200,8 +216,15 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       if (data.type !== 'result') return
       const { symbol, frame, records } = data
       pending.set(`${symbol}:${frame}`, data.rows)
+      setSelected((current) => current && !current.signalId && current.symbol === symbol && current.frame === frame
+        ? data.rows.find((row) => row.id === current.id && row.signalId) ?? current : current)
       snapshots.push(...records.snapshots); events.push(...records.events); outcomes.push(...data.outcomes)
       radar.push(...data.radar ?? [])
+      if (data.stability?.length) {
+        const changes = data.stability
+        writes.current = writes.current.then(() => saveSignalLocks(changes)).catch((issue) => setError(String(issue)))
+        setHistorySignal((current) => current && (changes.find((record) => record.id === current.id) ?? current))
+      }
       const prefs = latest.current.alertPolicy
       const alert = data.alerts.find((row) => (prefs.enabled || latest.current.watch.includes(row.id))
         && prefs.stages.includes(row.status) && (prefs.direction === 'ALL' || prefs.direction === row.direction)
@@ -230,16 +253,18 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   useEffect(() => {
     if (!running || !symbols) return
     let cancelled = false
-    const start = (events: SignalEvent[] = [], snapshots: SignalSnapshot[] = [], outcomes: SignalOutcome[] = [], radar: RadarRecord[] = []) => {
+    const start = (events: SignalEvent[] = [], snapshots: SignalSnapshot[] = [], outcomes: SignalOutcome[] = [], radar: RadarRecord[] = [], stability: SignalLock[] = []) => {
       if (cancelled) return
       setProgress(null); setError(''); setEntries({}); setCooldown(0)
       const saved = latest.current
       worker.current?.postMessage({ type: 'start', markets: saved.markets, frames: saved.policy.frames,
-        favorites: [], config: saved.geometry, hunter: saved.policy, radar: saved.radarPolicy, watched: saved.watch, journal: { events, snapshots, outcomes, radar } })
+        favorites: [], config: saved.geometry, hunter: saved.policy, radar: saved.radarPolicy, watched: saved.watch, journal: { events, snapshots, outcomes, radar, stability } })
     }
     void Promise.all([readRecords<SignalEvent>('events', 5000), readRecords<SignalSnapshot>('signals', 5000),
-      readRecords<SignalOutcome>('outcomes', 5000), readRecords<RadarRecord>('radar', 15000)]).then(([events, snapshots, outcomes, radar]) => start(events, snapshots, outcomes, radar))
-      .catch((issue) => { if (!cancelled) { setError(String(issue)); start() } })
+      readRecords<SignalOutcome>('outcomes', 5000), readRecords<RadarRecord>('radar', 15000),
+      writes.current.then(() => readActiveLocks(Date.now() - 103 * Math.max(...latest.current.policy.frames.map(frameSeconds)) * 1000))])
+      .then(([events, snapshots, outcomes, radar, stability]) => start(events, snapshots, outcomes, radar, stability))
+      .catch((issue) => { if (!cancelled) { setError(String(issue)); setRunning(false) } })
     return () => { cancelled = true; worker.current?.postMessage({ type: 'stop' }) }
   }, [running, symbols, configKey])
 
@@ -261,21 +286,32 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       if (!running && (classified === 'READY' || classified === 'NEAR LEVEL')) continue
       if (classified) result[classified].push(row)
     }
-    for (const stage of hunterModes) result[stage] = topSetups(result[stage], stage !== 'BREAKOUT', true, stage === 'READY')
+    for (const stage of hunterModes) result[stage] = topSetups(result[stage], true, true, stage === 'READY')
     return result
   }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running])
   const rows = groups[mode]
   const noticeVisible = notice && (isWarning(notice.status) ? running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
     row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil)
     : notice.status === 'FALSE_BREAKOUT' ? now - (notice.observedAt ?? 0) < 60000 : breakoutCurrent(notice, now))
-  const updatedSelection = selected && entries[`${selected.symbol}:${selected.frame}`]?.find((row) => row.id === selected.id)
+  const updatedSelection = selected && entries[`${selected.symbol}:${selected.frame}`]?.find((row) => selected.signalId ? row.signalId === selected.signalId : row.id === selected.id)
   const focused = mode === 'READY' ? groups.READY.find((row) => row.id === selected?.id) : updatedSelection
   const measurements = focused?.radar ? decisionMeasurements(focused.radar) : {}
   useEffect(() => {
     if (listMode !== 'signals' || !selected) return
-    if (mode === 'READY' && !focused) onSelectMarket(selected.symbol)
-    else if (focused && focused.status !== selected.status) onSelect(focused)
-  }, [focused, selected, onSelect, onSelectMarket, listMode, mode])
+    if (updatedSelection && (updatedSelection.status !== selected.status || updatedSelection.signalId)) {
+      onSelect(updatedSelection)
+    } else if (mode === 'READY' && !focused && !selected.signalId) onSelectMarket(selected.symbol)
+  }, [focused, updatedSelection, selected, onSelect, onSelectMarket, listMode, mode])
+  useEffect(() => {
+    if (!historyOpen) return
+    let cancelled = false
+    void writes.current.then(() => selected?.signalId ? readSignalLock(selected.signalId).then((record) => {
+      if (!cancelled) setHistorySignal(record)
+    }) : readRecords<SignalLock>('stability', 51, historyPage * 50).then((records) => {
+      if (!cancelled) { setRecentSignals(records); setHistorySignal(undefined) }
+    })).catch((error) => setError(String(error)))
+    return () => { cancelled = true }
+  }, [historyOpen, historyPage, selected?.signalId])
   const rowHeight = 66, start = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(scroll / rowHeight) - 3))
   useLayoutEffect(() => {
     if (listMode !== 'signals' || mode !== 'READY' || !list.current) return
@@ -429,6 +465,27 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           <MarketList markets={markets} selected={selectedSymbol} onSelect={(symbol) => { setSelected(null); onSelectMarket(symbol) }} />
         </div>
         {listMode === 'signals' && <>
+        <details className="radar-row-decision" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <summary>Історія сигналів</summary>
+          {!historySignal && <>
+            {recentSignals.length ? <ul>{recentSignals.slice(0, 50).map((record) => <li key={record.id}>
+            <button data-signal-id={record.id} onClick={() => setHistorySignal(record)}>{record.initial.symbol} · {record.initial.frame} · {record.initial.direction} · {historyTime(record.history[0].at)}</button>
+            </li>)}</ul> : <p>На цій сторінці немає збережених сигналів.</p>}
+            {historyPage > 0 && <button onClick={() => setHistoryPage(historyPage - 1)}>Новіші</button>}
+            {recentSignals.length > 50 && <button onClick={() => setHistoryPage(historyPage + 1)}>Давніші</button>}
+          </>}
+          {historySignal && <>
+            <p title={historySignal.id}>{historySignal.initial.symbol} · {historySignal.initial.frame} · {historySignal.initial.direction}</p>
+            <p>Виявлено {historyTime(historySignal.history[0].at)} · рівень {formatPrice(historySignal.initial.level.low)}–{formatPrice(historySignal.initial.level.high)} · оцінка {historySignal.history[0].score ?? '—'}</p>
+            {historySignal.initialReasons.length > 0 && <p>{historySignal.initialReasons.join(' · ')}</p>}
+            <button onClick={() => { setHistorySignal(undefined); if (selected?.signalId) setSelected(null) }}>До списку сигналів</button>
+            <ol aria-label="Зміни сигналу">{historySignal.history.map((entry, i) => <li key={i}>
+              {historyTime(entry.at)} · {statusLabels[entry.status] ?? entry.status} · {entry.score ?? '—'}
+              {entry.mark && ` · ${historyTime(entry.mark.at)} · ${formatPrice(entry.mark.price)}`}
+              {entry.reason && ` · ${invalidations[entry.reason]}`}
+            </li>)}</ol>
+          </>}
+        </details>
         <input aria-label="Знайти ситуацію" value={query} placeholder="Пошук за символом" onChange={(e) => { setQuery(e.target.value); setScroll(0) }} />
         {focused && (mode === 'READY' || mode === 'NEAR LEVEL') && <details className="radar-row-decision">
           <summary>Рішення · {focused.symbol}</summary>
@@ -447,14 +504,14 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
             {rows.slice(start, start + 32).map((row, i) => <button key={`${row.id}:${row.confirmed}`} className="scanner-table-row"
               title={mode === 'READY' || mode === 'NEAR LEVEL' ? rowReasons(row) : undefined}
-              aria-pressed={selected?.id === row.id} data-symbol={row.symbol} data-direction={row.direction}
+              aria-pressed={row.signalId ? selected?.signalId === row.signalId : selected?.id === row.id} data-symbol={row.symbol} data-direction={row.direction} data-signal-id={row.signalId}
               data-boundary-type={row.boundaryType} data-model-id={row.id}
               data-edge={row.radar?.edge ?? edgeAt(row.level, row.direction, now / 1000)} data-zone-width={row.level.high - row.level.low} data-episode={row.radar?.episodeId}
               style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }}
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
               <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row)?.toFixed(1) ?? '—'}/100</span>
-              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row) ?? row.signalTime * 1000, now)}
+              <small>{row.formation} · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(row.signalId && row.firstDetectedAt !== undefined ? row.firstDetectedAt * 1000 : isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row) ?? row.signalTime * 1000, now)}
                 {isWarning(row.status) && row.radar?.orderFlow?.supports && ' · Потік підтримує підхід'}
               </small>
             </button>)}

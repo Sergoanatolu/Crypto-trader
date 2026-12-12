@@ -6,6 +6,7 @@ import type { PriceEvent } from './hotStreams.ts'
 import { orderEvidence } from './orderEvidence.ts'
 import type { RadarReason } from './radarDiagnostics.ts'
 import { structuralLevelQuality } from './levelQuality.ts'
+import { hasDirectionalSwings } from './formations.ts'
 
 export type EarlyStage = 'WATCHING' | 'APPROACHING' | 'PRE_BREAKOUT' | 'IMMINENT'
 export type RadarStage = EarlyStage | 'CROSSED' | 'LATE'
@@ -70,6 +71,7 @@ export type RadarObservation = {
 type Episode = {
   stage?: RadarStage; first: Partial<Record<RadarStage, number>>
   crossedAt?: number; crossingFrom?: number
+  qualified?: { at: number; count: number }
   expires: number
 }
 export const episodeId = (row: Setup) => `v5:${row.id}:${row.direction}:${row.level.createdAt}`
@@ -254,6 +256,10 @@ export class PreBreakoutMonitor {
       : liveChange >= -limits.retreatATR && (liveChange > limits.approachATR || (closeApproach ?? 0) > 0)
     if (!currentApproach || (evidence?.directionShare ?? 0) < limits.directionShare
       || row.boundaryType === 'trend' && (evidence?.priceApproachATR ?? 0) < limits.trendTravelATR) rejected.push('not-approaching')
+    if (!hasDirectionalSwings(shape, row.direction, d.atr, row.tickSize)) rejected.push('direction-swings')
+    const immediateChange = prior && prior.at < event.at && event.at - prior.at <= policy.ttlMs
+      ? boundaryDistance(row, prior.price, prior.at).distanceATR - d.distanceATR : null
+    if (Math.min(liveChange ?? 0, immediateChange ?? 0) < -limits.retreatATR) rejected.push('moving-away')
     if (liveChange !== null && liveChange > limits.maxApproachATR) rejected.push('impulse')
     if (row.boundaryType === 'trend' && (row.level.projection?.geometry ?? 0) < hunter.minTrendGeometry) rejected.push('geometry')
     const runway = confirmedRunway(row, d.edge, buffer, d.atr)
@@ -264,7 +270,8 @@ export class PreBreakoutMonitor {
     if (row.riskReasons?.includes('wide-spread')) rejected.push('wide-spread')
     const book = row.marketFacts?.book
     if (policy.minLiquidity && (!book?.complete || Math.min(book.bidNotional, book.askNotional) < policy.minLiquidity)) rejected.push('liquidity')
-    if (score < (policy.strict ? hunter.readiness : Math.min(65, hunter.readiness))) rejected.push('readiness')
+    const scoreThreshold = policy.strict ? hunter.readiness : Math.min(65, hunter.readiness)
+    if (score < scoreThreshold - (state.stage && isWarning(state.stage) ? 3 : 0)) rejected.push('readiness')
     const held = (stage: RadarStage) => state.stage === stage ? 1.12 : 1
     const beforeCenter = beforeBoundaryCenter(row, event.price, event.at / 1000)
     const inWindow = beforeCenter
@@ -275,7 +282,14 @@ export class PreBreakoutMonitor {
     else if (!inWindow) rejected.push('out-of-range')
     let stage: RadarStage = d.distancePct <= multiplier * held('APPROACHING') ? 'APPROACHING' : 'WATCHING'
     if (!rejected.length) {
-      stage = d.distancePct <= urgent * held('IMMINENT') ? 'IMMINENT' : 'PRE_BREAKOUT'
+      const pending = state.qualified
+      if (!pending || event.at - pending.at > Math.max(policy.ttlMs, 60000)) state.qualified = { at: event.at, count: 1 }
+      else if (event.at - pending.at >= 300) state.qualified = { at: event.at, count: 2 }
+      if (state.stage && isWarning(state.stage) || (state.qualified?.count ?? 0) >= 2) {
+        stage = d.distancePct <= urgent * held('IMMINENT') ? 'IMMINENT' : 'PRE_BREAKOUT'
+      } else rejected.push('stability-pending')
+    } else {
+      state.qualified = undefined
     }
     if (state.crossedAt !== undefined) stage = lateEntry(row, d, policy) ? 'LATE' : 'CROSSED'
     const transition = state.stage !== stage

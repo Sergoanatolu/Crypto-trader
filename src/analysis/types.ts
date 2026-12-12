@@ -24,6 +24,7 @@ export type Report = { symbol: string; frame: string; asOf: number; atr: number;
   modelRejections?: { id: string; reason: import('./radarDiagnostics.ts').RadarReason }[] }
 export type ScanMarket = { symbol: string; quoteVolume: number; change: number; price?: number; observedAt?: number; exchangeAt?: number; tickSize?: number }
 export type ScanRow = Setup & {
+  signalId?: string; invalidateReason?: import('./signalStability.ts').Invalidation; stabilityModelMissing?: boolean
   quoteVolume: number; change: number; checkedAt: number; livePrice?: number; freshUntil?: number; marketObservedAt?: number
   sniperPolicy?: import('./radar.ts').SniperSettings; sniperRejection?: string | null
   dataQuality?: 'closed' | 'live' | 'repairing'; rejected?: string[]; hunterPolicy?: import('./hunter.ts').HunterPolicy;

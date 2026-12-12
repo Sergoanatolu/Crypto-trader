@@ -1,6 +1,6 @@
 import type { Bar } from '../levels.ts'
 import { edgeAt } from './hunter.ts'
-import type { Compression, Consolidation, Pattern, Pivot, Trend, Zone } from './types.ts'
+import type { Compression, Consolidation, Direction, Pattern, Pivot, Trend, Zone } from './types.ts'
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
 import { bandWidth, clamp, mean, median } from './math.ts'
 
@@ -126,6 +126,14 @@ export function completedPullbacks(level: Zone, recent: readonly Bar[], atr: num
     depth = Math.max(depth, sign * (edgeAt(level, direction, bar.time) - extreme))
   }
   return reactions
+}
+
+export function hasDirectionalSwings(shape: Compression | null | undefined, direction: Direction, atr: number, tick = 0) {
+  const pivots = shape?.anchors?.slice(-3) ?? []
+  const buffer = Math.max(tick, atr * 0.03)
+  const sign = direction === 'LONG' ? 1 : -1
+  return shape?.direction === direction && pivots.length === 3
+    && pivots.slice(1).every((pivot, index) => sign * (pivot.price - pivots[index].price) > buffer)
 }
 
 export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], level: Zone, cfg: AnalysisConfig = defaults,

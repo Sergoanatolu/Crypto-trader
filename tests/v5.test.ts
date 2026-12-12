@@ -16,6 +16,7 @@ const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => {
     levelScore: 98, compressionScore: 98, consolidationScore: 0, breakoutScore: 0, factors: [], rvol: 2,
     structure: { score: 98, direction, start: time / 1000 - 12000, end: time / 1000, low: 98, high: 101,
       duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [],
+      anchors: (direction === 'LONG' ? [97, 98, 99] : [103, 102, 101]).map((price, i) => ({ price, time: time / 1000 - (3 - i) * 300 })),
       evidence: { pullbacks: [2.8, 1.6, 0.7], rangeRatio: 0.7, approachATR: 0.8, directionShare: 0.8 } },
     confirmed: true, signalTime: time / 1000, updatedAt: time / 1000, confluence: null, quoteVolume: 100000000,
     change: 0, checkedAt: time, freshUntil: time + 300000, tickSize: 0.1,
@@ -40,6 +41,8 @@ for (const direction of ['LONG', 'SHORT'] as const) test(`live radar progresses,
   const q2 = quote(edge - sign * 0.1, 6000)
   const q3 = quote(edge + sign * 0.02, 11000)
   const q4 = quote(edge - sign * 0.05, 12000)
+  const pending = monitor.observe(row, quote(q1.price, 500), undefined, time + 500, settings, radarDefaults)!
+  assert.ok(pending.observation.rejected.includes('stability-pending'))
   const first = monitor.observe(row, q1, undefined, q1.at + 3, settings, radarDefaults)!
   assert.equal(first.observation.stage, 'PRE_BREAKOUT')
   assert.equal(first.observation.buffer, 0.1)
@@ -94,6 +97,7 @@ test('hysteresis survives small retreats and an episode records each first trans
   const monitor = new PreBreakoutMonitor()
   const imminent = quote(100.07, 1000)
   const retreat = quote(100.035, 5000)
+  monitor.observe(row, quote(imminent.price, 500), undefined, time + 500, settings, radarDefaults)
   const first = monitor.observe(row, imminent, undefined, imminent.at, settings, radarDefaults)!
   const second = monitor.observe(row, retreat, imminent, retreat.at, settings, radarDefaults)!
   assert.equal(first.observation.stage, 'IMMINENT')
@@ -101,6 +105,31 @@ test('hysteresis survives small retreats and an episode records each first trans
   assert.equal(second.first, false)
   assert.equal(second.observation.firstAt, first.observation.firstAt)
   assert.equal(decodeRadar({ ttlMs: 90000 }).ttlMs, 30000)
+})
+
+test('score hysteresis only helps an admitted signal and never masks a directional failure', () => {
+  const row = candidate(), monitor = new PreBreakoutMonitor()
+  const sample = (offset: number, price = 100.11) => quote(price, offset)
+  const probe = (offset: number, readiness: number, price?: number, previous?: ReturnType<typeof sample>) =>
+    monitor.observe(row, sample(offset, price), previous, time + offset, { ...settings, readiness }, radarDefaults)!.observation
+  const first = probe(1000, 0)
+  assert.ok(first.rejected.includes('stability-pending'))
+  assert.ok(probe(1000, 0).rejected.includes('stability-pending'))
+  assert.equal(probe(1500, first.score + 2).stage, 'APPROACHING')
+  probe(2000, 0)
+  assert.ok(['PRE_BREAKOUT', 'IMMINENT'].includes(probe(2500, 0).stage))
+  const held = probe(3000, first.score + 2)
+  assert.ok(['PRE_BREAKOUT', 'IMMINENT'].includes(held.stage))
+  const retreat = probe(3500, 0, 100.03, sample(3000))
+  assert.ok(retreat.rejected.includes('moving-away'))
+  assert.equal(retreat.stage, 'APPROACHING')
+  for (const direction of ['LONG', 'SHORT'] as const) {
+    const wrong = candidate(direction)
+    wrong.structure!.anchors!.reverse()
+    const price = direction === 'LONG' ? 100.11 : 99.89
+    const observed = new PreBreakoutMonitor().observe(wrong, sample(1000, price), undefined, time + 1000, settings, radarDefaults)!
+    assert.ok(observed.observation.rejected.includes('direction-swings'))
+  }
 })
 
 test('an outside first quote records a crossing without manufacturing an earlier warning', () => {
@@ -120,6 +149,7 @@ test('lead journal records separate display and detection times, and censors unf
   const model = candidate()
   const monitor = new PreBreakoutMonitor()
   const event = quote(100.15, 1000)
+  monitor.observe(model, quote(event.price, 500), undefined, time + 500, settings, radarDefaults)
   const alert = monitor.observe(model, event, undefined, event.at, settings, radarDefaults)!.observation
   const row: ScanRow = { ...model, status: 'IMMINENT', radar: alert }
   const out = summarizeRadar([
@@ -157,7 +187,11 @@ test('expanding and noncontracting reactions fail despite proximity; score respo
   const row = candidate()
   const mark = quote(100.11, 1000)
   const second = quote(100.14, 1000)
-  const observe = (item: ScanRow, event = mark) => new PreBreakoutMonitor().observe(item, event, undefined, event.at, settings, radarDefaults)!.observation
+  const observe = (item: ScanRow, event = mark) => {
+    const monitor = new PreBreakoutMonitor()
+    monitor.observe(item, { ...event, at: event.at - 500 }, undefined, event.at - 500, settings, radarDefaults)
+    return monitor.observe(item, event, undefined, event.at, settings, radarDefaults)!.observation
+  }
   const ready = observe(row)
   assert.equal(observe({ ...row, confirmed: false }).stage, 'IMMINENT')
   const closer = observe(row, second)

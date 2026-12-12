@@ -14,7 +14,7 @@ export function priceDrivesTrendCross(zone: Zone, direction: Direction, previous
 
 export function breakoutMarker(setup: Setup): MarketMark | undefined {
   if (setup.status === 'RETEST') return setup.level.retestMark
-  if (!['BREAKOUT', 'CONFIRMED', 'LATE'].includes(setup.status) || setup.level.geometricCross) return
+  if (!['BREAKOUT', 'CONFIRMED', 'LATE', 'FALSE_BREAKOUT', 'INVALIDATED'].includes(setup.status) || setup.level.geometricCross) return
   return setup.level.breakMark
 }
 

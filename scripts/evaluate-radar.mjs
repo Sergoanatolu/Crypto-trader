@@ -44,7 +44,8 @@ for (const panel of panels) {
     console.error(symbol, frame, String(error))
   }
 }
-const filename = symbolOption ? `pre-breakout-${symbolOption}-${frameOption ?? '5m-15m'}` : 'pre-breakout-quality-replay'
+const filename = symbolOption ? `pre-breakout-${symbolOption}-${frameOption ?? '5m-15m'}`
+  : process.argv.includes('--stability') ? 'pre-breakout-stability-replay' : 'pre-breakout-quality-replay'
 writeFileSync(`docs/validation/${filename}.json`, JSON.stringify({
   source: 'Binance USD-M futures, original V4 panel end times, 1m replay with 5m/15m structures and closed HTF context',
   versions: ['V4', 'STRICT BREAKOUT MODE', 'Mandatory filters with lower comparison scores'],
