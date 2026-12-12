@@ -1,7 +1,7 @@
 ﻿import { featureNames, horizons, type Example, type Features } from './patterns.ts'
 
 export const heads = ['1', '5', '10', '15', '30', 'continuation', 'falseBreak', 'invalidation'] as const
-export const learningDataVersion = 2
+export const learningDataVersion = 3
 type Head = typeof heads[number]
 type Point = { x: number[]; y: number }
 type Stump = { field: number; edge: number; left: number; right: number }
@@ -134,7 +134,7 @@ export async function trainModel(rows: Example[], checkpoint: (stage: string) =>
   const walkForward: Model['walkForward'] = [], strictRows = split.test.filter((row) => row.screenReady)
   const strictHits = strictRows.map((row) => row.outcomes[3].cross).filter((n) => n !== null).sort((a, b) => a - b)
   const positives = split.test.filter((row) => outcome(row, '10') === 1).length
-  const model: Model = { id: 'v7-qc-' + Date.now().toString(36), dataVersion: learningDataVersion, trainedAt: Date.now(), transform: t, models: {}, metrics: {}, baseline: {},
+  const model: Model = { id: 'weekly-' + Date.now().toString(36), dataVersion: learningDataVersion, trainedAt: Date.now(), transform: t, models: {}, metrics: {}, baseline: {},
     approved: false, baselineBrier: null, seenBrier: null, unseenBrier: null, testStart: split.second, training: split.train.length,
     validation: split.validation.length, testing: split.test.length, unseen: split.unseen, walkForward, comparison: [],
     strict: { count: strictRows.length, precision: strictRows.length ? strictHits.length / strictRows.length : null,

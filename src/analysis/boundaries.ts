@@ -7,8 +7,8 @@ import type { Consolidation, Zone } from './types.ts'
 import { confirmedCandleMark, priceDrivesTrendCross } from './breakoutEvidence.ts'
 import { detectorConfig, detectTouches, touchTolerance } from './touches.ts'
 
-export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: AnalysisConfig, minBuffer = 0): Zone {
-  const step = frameSeconds(zone.frame)
+export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: AnalysisConfig, minBuffer = 0, observationFrame = zone.frame): Zone {
+  const step = frameSeconds(observationFrame)
   const direction = zone.originalKind === 'high' ? 'LONG' : 'SHORT'
   const sign = direction === 'LONG' ? 1 : -1
   let breakIndex = -1, closes = 0, breakTime: number | null = null, confirmedAt: number | null = null

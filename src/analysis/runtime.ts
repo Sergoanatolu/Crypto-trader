@@ -94,7 +94,7 @@ export class KlineStreams {
         const frame = String(k.i).endsWith('h') ? String(k.i).replace('h', 'H') : String(k.i).endsWith('d') ? String(k.i).replace('d', 'D') : String(k.i).endsWith('w') ? String(k.i).replace('w', 'W') : String(k.i)
         const key = `${item.s}:${frame}`
         if (!subscriptions.has(key)) return
-        const bar = parseKline([k.t, k.o, k.h, k.l, k.c, k.v, null, null, null, k.V])
+        const bar = parseKline([k.t, k.o, k.h, k.l, k.c, k.v, null, k.q, null, k.V])
         this.receivedAt.set(key, Date.now())
         this.onBar(key, bar, k.x === true, Number.isFinite(Number(item.E)) ? Number(item.E) : undefined)
       } catch { /* Invalid frames do not update a valid candle snapshot. */ }

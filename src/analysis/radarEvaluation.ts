@@ -5,6 +5,7 @@ import { applyHunter, edgeAt, hunterDefaults, isPreBreakout, type HunterPolicy }
 import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
 import type { AnalysisInput, ScanRow } from './types.ts'
 import { betterDecision, summarizeDecisions, type RadarDecision } from './radarDiagnostics.ts'
+import { defaultExecution, performanceMetrics, simulate, type Funding } from './backtest.ts'
 
 export const horizons = [1, 3, 5, 10, 15, 30]
 type Warning = { id: string; at: number; score: number; stage: string; direction: string; boundary: string; price: number; level: number }
@@ -94,7 +95,8 @@ function measurements(warnings: Warning[], references: Reference[], minutes: Bar
 }
 
 export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: AnalysisConfig = analysisConfig,
-  hunter: HunterPolicy = hunterDefaults, policies: RadarPolicy[] = [radarDefaults, { ...radarDefaults, strict: false }]) {
+  hunter: HunterPolicy = hunterDefaults, policies: RadarPolicy[] = [radarDefaults, { ...radarDefaults, strict: false }],
+  options?: { weeklyAt?: (at: number) => AnalysisInput['weekly']; from?: number; windows?: number[]; funding?: Funding[] }) {
   if (minutes.length < 2 || minutes.some((bar, index) => index > 0 && bar.time - minutes[index - 1].time !== 60)) {
     throw new Error('Continuous one-minute OHLCV is required')
   }
@@ -105,16 +107,21 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
   const recentDecisions = new Map<string, RadarDecision[]>()
   const leadingDecisions = new Map<string, RadarDecision>()
   const warningSets = [new Map<string, Warning>(), ...policies.map(() => new Map<string, Warning>())]
+  const paperEntries = warningSets.map(() => new Map<string, ScanRow>())
+  const geometry = new Map<string, { direction: string; boundary: string }>()
+  const quality: { at: number; setups: number; valid: number; revisions: number; directionChanges: number }[] = []
   const record = (version: number, row: ScanRow, at: number, score: number, stage: string, price = row.price) => {
     const id = episodeId(row)
-    if (!warningSets[version].has(id)) warningSets[version].set(id,
-      { id, at, score, stage, direction: row.direction, boundary: row.boundaryType ?? 'horizontal', price,
+    if (!warningSets[version].has(id)) {
+      warningSets[version].set(id, { id, at, score, stage, direction: row.direction, boundary: row.boundaryType ?? 'horizontal', price,
         level: edgeAt(row.level, row.direction, at / 1000) })
+      if (options?.windows) paperEntries[version].set(id, { ...row, price, updatedAt: at / 1000, status: 'READY' })
+    }
   }
   const beforeActivation = new Set<string>()
   let base = 0, candidates: ScanRow[] = [], knownFrom = 0
   const through = (minutes.at(-1)!.time + 60) * 1000
-  const firstEligible = (input.bars[Math.ceil(86400 / step)]?.time ?? 0) * 1000
+  const firstEligible = Math.max(options?.from ?? 0, (input.bars[Math.ceil(86400 / step)]?.time ?? 0) * 1000)
   const splitAt = () => Math.ceil((Math.max(knownFrom, firstEligible) + (through - Math.max(knownFrom, firstEligible)) * 0.6) / minute) * minute
   let previous: { symbol: string; source: 'replay'; at: number; price: number } | undefined
   for (const [index, bar] of minutes.entries()) {
@@ -127,12 +134,14 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
       const day = step > 86400 ? [] : input.bars.slice(Math.max(0, base - 86400 / step), base)
       const volume = day.length === 86400 / step && day.every((item) => item.quoteVolume != null)
         ? day.reduce((sum, item) => sum + item.quoteVolume!, 0) : undefined
+      const weekly = options?.weeklyAt?.(cutoff / 1000)
       const makeRows = (earlyTracking: boolean) => {
         const report = analyzeMarket({ ...input, bars: closed, now: cutoff, quoteVolume: volume,
-          earlyTracking, tickBuffer: earlyTracking ? radarDefaults.tickBuffer : 0 }, config)
+          weekly, earlyTracking, tickBuffer: earlyTracking ? radarDefaults.tickBuffer : 0 }, config)
         return report.setups.filter(isPreBreakout)
           .map((row): ScanRow => ({ ...row, checkedAt: cutoff, quoteVolume: volume ?? NaN, change: 0,
-            tickSize: input.tickSize, freshUntil: cutoff + step * 1000 + minute, takerImbalance: report.takerImbalance }))
+            tickSize: input.tickSize, freshUntil: cutoff + step * 1000 + minute, takerImbalance: report.takerImbalance,
+            weeklyRequired: Boolean(options?.weeklyAt) }))
       }
       for (const row of makeRows(false)) if (row.status === 'READY') record(0, row, cutoff, row.setupScore ?? 0, 'READY')
       candidates = makeRows(true).filter((row) => {
@@ -142,6 +151,19 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         if (!beforeActivation.has(id) && priorImpulse(row, closed, step, policies[0].limits)) beforeActivation.add(id)
         return true
       })
+      if (options?.windows) {
+        const sample = { at: cutoff, setups: candidates.length, valid: 0, revisions: 0, directionChanges: 0 }
+        for (const row of candidates) {
+          const zone = row.level, key = row.id
+          const boundary = [zone.price, zone.low, zone.high, zone.projection?.at, zone.projection?.perSecond].join(':')
+          const prior = geometry.get(key)
+          sample.valid += Number((zone.evidence?.validContacts ?? 0) >= hunter.minTouches && zone.evidence?.geometryValid === true)
+          sample.revisions += Number(Boolean(prior && prior.boundary !== boundary))
+          sample.directionChanges += Number(Boolean(prior && prior.direction !== row.direction))
+          geometry.set(key, { direction: row.direction, boundary })
+        }
+        quality.push(sample)
+      }
       for (const [id, history] of recentDecisions) {
         if ((history.at(-1)?.at ?? 0) < openAt - 10 * minute) recentDecisions.delete(id)
       }
@@ -202,9 +224,23 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
   return { from: start, split: middle, through, minutes: minutes.length,
     settings: policies, diagnostics: diagnostics.map(([training, validation]) => ({ training: summarizeDecisions(training.values()), validation: summarizeDecisions(validation.values()) })),
     beforeCrossingValidation: { all: beforeCross(controlReferences), successful: beforeCross(successful) },
-    versions: warningSets.map((warnings) => ({
+    versions: warningSets.map((warnings, version) => ({
       training: report(warnings, start, middle),
       validation: report(warnings, middle, through),
+      windows: options?.windows?.map((days) => {
+        const from = Math.max(start, through - days * 86400000)
+        const window = report(warnings, from, through)
+        const samples = quality.filter((item) => item.at >= from && item.at < through)
+        const entries = [...paperEntries[version].values()].filter((row) => row.updatedAt * 1000 >= from)
+        const execution = { ...defaultExecution, entryStatus: 'READY' }
+        return { days, ...window,
+          candidateQuality: samples.reduce((total, sample) => ({
+            setups: total.setups + sample.setups, valid: total.valid + sample.valid, revisions: total.revisions + sample.revisions,
+            directionChanges: total.directionChanges + sample.directionChanges,
+          }), { setups: 0, valid: 0, revisions: 0, directionChanges: 0 }),
+          paper: { ...performanceMetrics(simulate(entries, input.bars, execution, options?.funding), execution.initialEquity),
+            feeBps: execution.feeBps, slippageBps: execution.slippageBps, fundingAvailable: options?.funding !== undefined } }
+      }),
       walkForward: [{ trainThrough: middle, testThrough: second, scores: report(warnings, middle, second) },
         { trainThrough: second, testThrough: through, scores: report(warnings, second, through) }],
     })) }

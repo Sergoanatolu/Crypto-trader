@@ -1,0 +1,2949 @@
+{
+  "symbol": "BTCUSDT",
+  "from": "2026-11-02T00:00:00.000Z",
+  "through": "2026-12-10T00:00:00.000Z",
+  "candles": 54720,
+  "tickSize": 0.1,
+  "fundingRows": 114,
+  "api": "https://fapi.binance.com/fapi/v1/",
+  "baseline": {
+    "computeMs": 49209,
+    "snapshots": 0,
+    "validLevels": 0,
+    "contacts": 0,
+    "diagnostics": {
+      "training": {
+        "total": 532,
+        "near": 372,
+        "passed": 0,
+        "rejected": 532,
+        "reasons": [
+          {
+            "reason": "no-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-model",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "invalid-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stream-gap",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "projection-expired",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "already-crossed",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "prior-impulse",
+            "all": 22,
+            "near": 17,
+            "only": 0
+          },
+          {
+            "reason": "wrong-side",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "out-of-range",
+            "all": 159,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "turnover",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touches",
+            "all": 422,
+            "near": 291,
+            "only": 0
+          },
+          {
+            "reason": "level-quality",
+            "all": 479,
+            "near": 342,
+            "only": 0
+          },
+          {
+            "reason": "quality-coverage",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks-missing",
+            "all": 331,
+            "near": 229,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks",
+            "all": 113,
+            "near": 75,
+            "only": 0
+          },
+          {
+            "reason": "no-structure",
+            "all": 459,
+            "near": 315,
+            "only": 0
+          },
+          {
+            "reason": "volatility-missing",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "expanding-volatility",
+            "all": 182,
+            "near": 113,
+            "only": 0
+          },
+          {
+            "reason": "not-approaching",
+            "all": 305,
+            "near": 187,
+            "only": 0
+          },
+          {
+            "reason": "impulse",
+            "all": 1,
+            "near": 1,
+            "only": 0
+          },
+          {
+            "reason": "limited-space",
+            "all": 311,
+            "near": 225,
+            "only": 0
+          },
+          {
+            "reason": "wide-spread",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "liquidity",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "readiness",
+            "all": 532,
+            "near": 372,
+            "only": 0
+          },
+          {
+            "reason": "trend-cross-motion",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "contact-history",
+            "all": 422,
+            "near": 291,
+            "only": 0
+          },
+          {
+            "reason": "stale-contacts",
+            "all": 76,
+            "near": 61,
+            "only": 0
+          },
+          {
+            "reason": "wide-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "blocked-entry",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "early-obstacle",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "unknown-runway",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "direction-swings",
+            "all": 369,
+            "near": 255,
+            "only": 0
+          },
+          {
+            "reason": "moving-away",
+            "all": 2,
+            "near": 1,
+            "only": 0
+          },
+          {
+            "reason": "stability-pending",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touch-geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "weekly-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "level-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "near-distance",
+            "all": 222,
+            "near": 68,
+            "only": 0
+          },
+          {
+            "reason": "market-noise",
+            "all": 328,
+            "near": 200,
+            "only": 0
+          },
+          {
+            "reason": "deep-pullback",
+            "all": 353,
+            "near": 228,
+            "only": 0
+          },
+          {
+            "reason": "strong-rejection",
+            "all": 4,
+            "near": 3,
+            "only": 0
+          },
+          {
+            "reason": "few-attacks",
+            "all": 61,
+            "near": 47,
+            "only": 0
+          }
+        ],
+        "funnel": {
+          "found": 532,
+          "valid": 96,
+          "rejected": 436,
+          "near": 8,
+          "compression": 1,
+          "invalidated": 0,
+          "early": 0
+        },
+        "stages": {
+          "level": [
+            [
+              "stale-contacts",
+              76
+            ],
+            [
+              "contact-history",
+              422
+            ],
+            [
+              "touches",
+              422
+            ],
+            [
+              "level-quality",
+              397
+            ]
+          ],
+          "near": [
+            [
+              "market-noise",
+              62
+            ],
+            [
+              "prior-impulse",
+              1
+            ],
+            [
+              "not-approaching",
+              48
+            ],
+            [
+              "deep-pullback",
+              54
+            ],
+            [
+              "near-distance",
+              40
+            ],
+            [
+              "strong-rejection",
+              4
+            ]
+          ],
+          "compression": [
+            [
+              "direction-swings",
+              4
+            ],
+            [
+              "no-structure",
+              5
+            ],
+            [
+              "pullbacks",
+              5
+            ],
+            [
+              "expanding-volatility",
+              2
+            ]
+          ],
+          "radar": [
+            [
+              "level-quality",
+              1
+            ],
+            [
+              "limited-space",
+              1
+            ],
+            [
+              "readiness",
+              1
+            ]
+          ]
+        },
+        "legacyProximity": {
+          "count": 523,
+          "blocked": 515,
+          "reasons": [
+            [
+              "contact-history",
+              414
+            ],
+            [
+              "deep-pullback",
+              350
+            ],
+            [
+              "market-noise",
+              324
+            ],
+            [
+              "not-approaching",
+              287
+            ],
+            [
+              "near-distance",
+              213
+            ],
+            [
+              "stale-contacts",
+              71
+            ],
+            [
+              "few-attacks",
+              56
+            ],
+            [
+              "prior-impulse",
+              22
+            ],
+            [
+              "strong-rejection",
+              4
+            ],
+            [
+              "moving-away",
+              2
+            ],
+            [
+              "wrong-side",
+              1
+            ],
+            [
+              "impulse",
+              1
+            ]
+          ]
+        }
+      },
+      "validation": {
+        "total": 346,
+        "near": 189,
+        "passed": 0,
+        "rejected": 346,
+        "reasons": [
+          {
+            "reason": "no-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-model",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "invalid-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stream-gap",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "projection-expired",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "already-crossed",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "prior-impulse",
+            "all": 18,
+            "near": 8,
+            "only": 0
+          },
+          {
+            "reason": "wrong-side",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "out-of-range",
+            "all": 156,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "turnover",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touches",
+            "all": 288,
+            "near": 161,
+            "only": 0
+          },
+          {
+            "reason": "level-quality",
+            "all": 305,
+            "near": 175,
+            "only": 0
+          },
+          {
+            "reason": "quality-coverage",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks-missing",
+            "all": 226,
+            "near": 128,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks",
+            "all": 56,
+            "near": 24,
+            "only": 0
+          },
+          {
+            "reason": "no-structure",
+            "all": 289,
+            "near": 155,
+            "only": 0
+          },
+          {
+            "reason": "volatility-missing",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "expanding-volatility",
+            "all": 117,
+            "near": 54,
+            "only": 0
+          },
+          {
+            "reason": "not-approaching",
+            "all": 203,
+            "near": 99,
+            "only": 0
+          },
+          {
+            "reason": "impulse",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "limited-space",
+            "all": 152,
+            "near": 94,
+            "only": 0
+          },
+          {
+            "reason": "wide-spread",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "liquidity",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "readiness",
+            "all": 346,
+            "near": 189,
+            "only": 0
+          },
+          {
+            "reason": "trend-cross-motion",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "contact-history",
+            "all": 288,
+            "near": 161,
+            "only": 0
+          },
+          {
+            "reason": "stale-contacts",
+            "all": 51,
+            "near": 30,
+            "only": 0
+          },
+          {
+            "reason": "wide-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "blocked-entry",
+            "all": 1,
+            "near": 1,
+            "only": 0
+          },
+          {
+            "reason": "early-obstacle",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "unknown-runway",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "direction-swings",
+            "all": 255,
+            "near": 134,
+            "only": 0
+          },
+          {
+            "reason": "moving-away",
+            "all": 1,
+            "near": 1,
+            "only": 0
+          },
+          {
+            "reason": "stability-pending",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touch-geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "weekly-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "level-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "near-distance",
+            "all": 156,
+            "near": 28,
+            "only": 0
+          },
+          {
+            "reason": "market-noise",
+            "all": 224,
+            "near": 104,
+            "only": 0
+          },
+          {
+            "reason": "deep-pullback",
+            "all": 225,
+            "near": 118,
+            "only": 0
+          },
+          {
+            "reason": "strong-rejection",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "few-attacks",
+            "all": 43,
+            "near": 24,
+            "only": 0
+          }
+        ],
+        "funnel": {
+          "found": 346,
+          "valid": 52,
+          "rejected": 294,
+          "near": 2,
+          "compression": 1,
+          "invalidated": 0,
+          "early": 0
+        },
+        "stages": {
+          "level": [
+            [
+              "contact-history",
+              288
+            ],
+            [
+              "stale-contacts",
+              51
+            ],
+            [
+              "touches",
+              288
+            ],
+            [
+              "level-quality",
+              264
+            ]
+          ],
+          "near": [
+            [
+              "deep-pullback",
+              29
+            ],
+            [
+              "prior-impulse",
+              3
+            ],
+            [
+              "not-approaching",
+              30
+            ],
+            [
+              "near-distance",
+              21
+            ],
+            [
+              "market-noise",
+              34
+            ]
+          ],
+          "compression": [
+            [
+              "no-structure",
+              1
+            ],
+            [
+              "pullbacks",
+              1
+            ],
+            [
+              "direction-swings",
+              1
+            ]
+          ],
+          "radar": [
+            [
+              "level-quality",
+              1
+            ],
+            [
+              "readiness",
+              1
+            ]
+          ]
+        },
+        "legacyProximity": {
+          "count": 331,
+          "blocked": 329,
+          "reasons": [
+            [
+              "contact-history",
+              275
+            ],
+            [
+              "deep-pullback",
+              217
+            ],
+            [
+              "market-noise",
+              212
+            ],
+            [
+              "not-approaching",
+              183
+            ],
+            [
+              "near-distance",
+              141
+            ],
+            [
+              "stale-contacts",
+              47
+            ],
+            [
+              "few-attacks",
+              39
+            ],
+            [
+              "prior-impulse",
+              18
+            ],
+            [
+              "strong-rejection",
+              1
+            ],
+            [
+              "wrong-side",
+              1
+            ],
+            [
+              "moving-away",
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "windows": [
+      {
+        "days": 1,
+        "warnings": 0,
+        "references": 15,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          }
+        ],
+        "candidateQuality": {
+          "setups": 284,
+          "valid": 46,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 3,
+        "warnings": 0,
+        "references": 43,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 4,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 4
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 4,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 4
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 5,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 5
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 5,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 5
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 5,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 5
+          }
+        ],
+        "candidateQuality": {
+          "setups": 805,
+          "valid": 150,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 7,
+        "warnings": 0,
+        "references": 83,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 8,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 8
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 9,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 9
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 10,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 10
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 13,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 13
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 16,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 16
+          }
+        ],
+        "candidateQuality": {
+          "setups": 2134,
+          "valid": 417,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 14,
+        "warnings": 0,
+        "references": 157,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 17,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 17
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 20,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 20
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 23,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 23
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 29,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 29
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 36,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 36
+          }
+        ],
+        "candidateQuality": {
+          "setups": 5411,
+          "valid": 1017,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 30,
+        "warnings": 0,
+        "references": 334,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 334,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 334,
+            "successfulCrossings": 27,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 27
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 334,
+            "successfulCrossings": 36,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 36
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 334,
+            "successfulCrossings": 50,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 50
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 334,
+            "successfulCrossings": 64,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 64
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 334,
+            "successfulCrossings": 73,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 73
+          }
+        ],
+        "candidateQuality": {
+          "setups": 15585,
+          "valid": 3059,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      }
+    ]
+  },
+  "weekly": {
+    "computeMs": 58078,
+    "snapshots": 2976,
+    "validLevels": 18955,
+    "contacts": 46826,
+    "diagnostics": {
+      "training": {
+        "total": 536,
+        "near": 373,
+        "passed": 0,
+        "rejected": 536,
+        "reasons": [
+          {
+            "reason": "no-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-model",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "invalid-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stream-gap",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "projection-expired",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "already-crossed",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "prior-impulse",
+            "all": 22,
+            "near": 17,
+            "only": 0
+          },
+          {
+            "reason": "wrong-side",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "out-of-range",
+            "all": 162,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "turnover",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touches",
+            "all": 423,
+            "near": 293,
+            "only": 0
+          },
+          {
+            "reason": "level-quality",
+            "all": 483,
+            "near": 343,
+            "only": 0
+          },
+          {
+            "reason": "quality-coverage",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks-missing",
+            "all": 287,
+            "near": 187,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks",
+            "all": 139,
+            "near": 101,
+            "only": 0
+          },
+          {
+            "reason": "no-structure",
+            "all": 443,
+            "near": 301,
+            "only": 0
+          },
+          {
+            "reason": "volatility-missing",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "expanding-volatility",
+            "all": 207,
+            "near": 126,
+            "only": 0
+          },
+          {
+            "reason": "not-approaching",
+            "all": 300,
+            "near": 182,
+            "only": 0
+          },
+          {
+            "reason": "impulse",
+            "all": 2,
+            "near": 2,
+            "only": 0
+          },
+          {
+            "reason": "limited-space",
+            "all": 315,
+            "near": 224,
+            "only": 0
+          },
+          {
+            "reason": "wide-spread",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "liquidity",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "readiness",
+            "all": 536,
+            "near": 373,
+            "only": 0
+          },
+          {
+            "reason": "trend-cross-motion",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "contact-history",
+            "all": 423,
+            "near": 293,
+            "only": 0
+          },
+          {
+            "reason": "stale-contacts",
+            "all": 4,
+            "near": 2,
+            "only": 0
+          },
+          {
+            "reason": "wide-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "blocked-entry",
+            "all": 5,
+            "near": 3,
+            "only": 0
+          },
+          {
+            "reason": "early-obstacle",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "unknown-runway",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "direction-swings",
+            "all": 340,
+            "near": 234,
+            "only": 0
+          },
+          {
+            "reason": "moving-away",
+            "all": 172,
+            "near": 85,
+            "only": 0
+          },
+          {
+            "reason": "stability-pending",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touch-geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "weekly-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "level-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "near-distance",
+            "all": 218,
+            "near": 62,
+            "only": 0
+          },
+          {
+            "reason": "market-noise",
+            "all": 324,
+            "near": 198,
+            "only": 0
+          },
+          {
+            "reason": "deep-pullback",
+            "all": 387,
+            "near": 256,
+            "only": 0
+          },
+          {
+            "reason": "strong-rejection",
+            "all": 4,
+            "near": 3,
+            "only": 0
+          },
+          {
+            "reason": "few-attacks",
+            "all": 36,
+            "near": 22,
+            "only": 0
+          }
+        ],
+        "funnel": {
+          "found": 536,
+          "valid": 110,
+          "rejected": 426,
+          "near": 9,
+          "compression": 0,
+          "invalidated": 0,
+          "early": 0
+        },
+        "stages": {
+          "level": [
+            [
+              "contact-history",
+              423
+            ],
+            [
+              "touches",
+              423
+            ],
+            [
+              "level-quality",
+              392
+            ],
+            [
+              "stale-contacts",
+              4
+            ]
+          ],
+          "near": [
+            [
+              "few-attacks",
+              8
+            ],
+            [
+              "deep-pullback",
+              60
+            ],
+            [
+              "near-distance",
+              44
+            ],
+            [
+              "market-noise",
+              65
+            ],
+            [
+              "prior-impulse",
+              1
+            ],
+            [
+              "not-approaching",
+              46
+            ],
+            [
+              "moving-away",
+              41
+            ],
+            [
+              "strong-rejection",
+              4
+            ]
+          ],
+          "compression": [
+            [
+              "no-structure",
+              7
+            ],
+            [
+              "pullbacks-missing",
+              1
+            ],
+            [
+              "direction-swings",
+              4
+            ],
+            [
+              "pullbacks",
+              5
+            ],
+            [
+              "expanding-volatility",
+              2
+            ]
+          ],
+          "radar": []
+        },
+        "legacyProximity": {
+          "count": 525,
+          "blocked": 516,
+          "reasons": [
+            [
+              "contact-history",
+              415
+            ],
+            [
+              "deep-pullback",
+              384
+            ],
+            [
+              "market-noise",
+              322
+            ],
+            [
+              "not-approaching",
+              274
+            ],
+            [
+              "near-distance",
+              207
+            ],
+            [
+              "moving-away",
+              170
+            ],
+            [
+              "few-attacks",
+              29
+            ],
+            [
+              "prior-impulse",
+              22
+            ],
+            [
+              "strong-rejection",
+              4
+            ],
+            [
+              "stale-contacts",
+              2
+            ],
+            [
+              "impulse",
+              2
+            ],
+            [
+              "wrong-side",
+              1
+            ]
+          ]
+        }
+      },
+      "validation": {
+        "total": 346,
+        "near": 189,
+        "passed": 0,
+        "rejected": 346,
+        "reasons": [
+          {
+            "reason": "no-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-model",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stale-quote",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "invalid-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "stream-gap",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "projection-expired",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "already-crossed",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "prior-impulse",
+            "all": 18,
+            "near": 8,
+            "only": 0
+          },
+          {
+            "reason": "wrong-side",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "out-of-range",
+            "all": 156,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "turnover",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touches",
+            "all": 287,
+            "near": 161,
+            "only": 0
+          },
+          {
+            "reason": "level-quality",
+            "all": 307,
+            "near": 175,
+            "only": 0
+          },
+          {
+            "reason": "quality-coverage",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks-missing",
+            "all": 190,
+            "near": 110,
+            "only": 0
+          },
+          {
+            "reason": "pullbacks",
+            "all": 75,
+            "near": 33,
+            "only": 0
+          },
+          {
+            "reason": "no-structure",
+            "all": 272,
+            "near": 146,
+            "only": 0
+          },
+          {
+            "reason": "volatility-missing",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "expanding-volatility",
+            "all": 136,
+            "near": 60,
+            "only": 0
+          },
+          {
+            "reason": "not-approaching",
+            "all": 202,
+            "near": 99,
+            "only": 0
+          },
+          {
+            "reason": "impulse",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "limited-space",
+            "all": 147,
+            "near": 93,
+            "only": 0
+          },
+          {
+            "reason": "wide-spread",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "liquidity",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "readiness",
+            "all": 346,
+            "near": 189,
+            "only": 0
+          },
+          {
+            "reason": "trend-cross-motion",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "contact-history",
+            "all": 287,
+            "near": 161,
+            "only": 0
+          },
+          {
+            "reason": "stale-contacts",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "wide-level",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "blocked-entry",
+            "all": 1,
+            "near": 1,
+            "only": 0
+          },
+          {
+            "reason": "early-obstacle",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "unknown-runway",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "direction-swings",
+            "all": 243,
+            "near": 129,
+            "only": 0
+          },
+          {
+            "reason": "moving-away",
+            "all": 122,
+            "near": 45,
+            "only": 0
+          },
+          {
+            "reason": "stability-pending",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "touch-geometry",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "weekly-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "level-history",
+            "all": 0,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "near-distance",
+            "all": 160,
+            "near": 30,
+            "only": 0
+          },
+          {
+            "reason": "market-noise",
+            "all": 219,
+            "near": 103,
+            "only": 0
+          },
+          {
+            "reason": "deep-pullback",
+            "all": 244,
+            "near": 126,
+            "only": 0
+          },
+          {
+            "reason": "strong-rejection",
+            "all": 1,
+            "near": 0,
+            "only": 0
+          },
+          {
+            "reason": "few-attacks",
+            "all": 15,
+            "near": 11,
+            "only": 0
+          }
+        ],
+        "funnel": {
+          "found": 346,
+          "valid": 59,
+          "rejected": 287,
+          "near": 2,
+          "compression": 2,
+          "invalidated": 0,
+          "early": 0
+        },
+        "stages": {
+          "level": [
+            [
+              "contact-history",
+              287
+            ],
+            [
+              "touches",
+              287
+            ],
+            [
+              "level-quality",
+              262
+            ]
+          ],
+          "near": [
+            [
+              "deep-pullback",
+              33
+            ],
+            [
+              "prior-impulse",
+              4
+            ],
+            [
+              "not-approaching",
+              32
+            ],
+            [
+              "near-distance",
+              27
+            ],
+            [
+              "market-noise",
+              35
+            ],
+            [
+              "moving-away",
+              23
+            ],
+            [
+              "few-attacks",
+              3
+            ]
+          ],
+          "compression": [],
+          "radar": [
+            [
+              "level-quality",
+              2
+            ],
+            [
+              "readiness",
+              2
+            ],
+            [
+              "limited-space",
+              1
+            ]
+          ]
+        },
+        "legacyProximity": {
+          "count": 332,
+          "blocked": 330,
+          "reasons": [
+            [
+              "contact-history",
+              274
+            ],
+            [
+              "deep-pullback",
+              235
+            ],
+            [
+              "market-noise",
+              209
+            ],
+            [
+              "not-approaching",
+              179
+            ],
+            [
+              "near-distance",
+              146
+            ],
+            [
+              "moving-away",
+              113
+            ],
+            [
+              "prior-impulse",
+              18
+            ],
+            [
+              "few-attacks",
+              13
+            ],
+            [
+              "strong-rejection",
+              1
+            ],
+            [
+              "wrong-side",
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "windows": [
+      {
+        "days": 1,
+        "warnings": 0,
+        "references": 15,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 15,
+            "successfulCrossings": 1,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 1
+          }
+        ],
+        "candidateQuality": {
+          "setups": 284,
+          "valid": 46,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 3,
+        "warnings": 0,
+        "references": 43,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 4,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 4
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 4,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 4
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 5,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 5
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 5,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 5
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 43,
+            "successfulCrossings": 5,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 5
+          }
+        ],
+        "candidateQuality": {
+          "setups": 805,
+          "valid": 150,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 7,
+        "warnings": 0,
+        "references": 83,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 8,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 8
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 9,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 9
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 10,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 10
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 13,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 13
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 83,
+            "successfulCrossings": 16,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 16
+          }
+        ],
+        "candidateQuality": {
+          "setups": 2134,
+          "valid": 417,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 14,
+        "warnings": 0,
+        "references": 157,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 17,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 17
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 20,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 20
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 23,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 23
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 29,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 29
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 157,
+            "successfulCrossings": 36,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 36
+          }
+        ],
+        "candidateQuality": {
+          "setups": 5549,
+          "valid": 1155,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      },
+      {
+        "days": 30,
+        "warnings": 0,
+        "references": 335,
+        "late": 0,
+        "signals": [],
+        "certainLead1to10": 0,
+        "possibleLead1to10": 0,
+        "leadMinutes": {
+          "minLower": null,
+          "medianLower": null,
+          "medianUpper": null,
+          "p95Upper": null,
+          "meanLower": null,
+          "meanUpper": null,
+          "distribution": {
+            "0–1": 0,
+            "1–5": 0,
+            "5–10": 0,
+            "10+": 0
+          }
+        },
+        "groups": {},
+        "horizons": [
+          {
+            "horizon": 1,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 335,
+            "successfulCrossings": null,
+            "successPrecision": null,
+            "successRecall": null,
+            "missedSuccessful": null
+          },
+          {
+            "horizon": 3,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 335,
+            "successfulCrossings": 27,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 27
+          },
+          {
+            "horizon": 5,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 335,
+            "successfulCrossings": 36,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 36
+          },
+          {
+            "horizon": 10,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 335,
+            "successfulCrossings": 50,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 50
+          },
+          {
+            "horizon": 15,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 335,
+            "successfulCrossings": 64,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 64
+          },
+          {
+            "horizon": 30,
+            "evaluated": 0,
+            "censored": 0,
+            "ambiguous": 0,
+            "matched": 0,
+            "precision": null,
+            "crossingRecall": 0,
+            "missedCrossings": 335,
+            "successfulCrossings": 73,
+            "successPrecision": null,
+            "successRecall": 0,
+            "missedSuccessful": 73
+          }
+        ],
+        "candidateQuality": {
+          "setups": 16064,
+          "valid": 3538,
+          "revisions": 0,
+          "directionChanges": 0
+        },
+        "paper": {
+          "count": 0,
+          "winRate": null,
+          "profitFactor": null,
+          "expectancy": null,
+          "maximumDrawdownPct": 0,
+          "net": 0,
+          "mfePct": null,
+          "maePct": null,
+          "targetRate": null,
+          "fundingComplete": true,
+          "feeBps": 5,
+          "slippageBps": 3,
+          "fundingAvailable": true
+        }
+      }
+    ]
+  }
+}

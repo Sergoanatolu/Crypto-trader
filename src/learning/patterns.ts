@@ -6,13 +6,15 @@ import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, 
 import type { RadarReason } from '../analysis/radarDiagnostics.ts'
 import type { Setup } from '../analysis/types.ts'
 import type { Bar } from '../levels.ts'
+import { closeAt, structureFromSeries, structureWindows, type WeeklyStructure } from '../analysis/weeklyStructure.ts'
 
 export const learningFrames = ['1m', '5m', '15m', '1H', '4H', '1D'] as const
 export const horizons = [1, 3, 5, 10, 15, 30, 60] as const
 export const featureNames = ['level', 'touches', 'age', 'distance', 'pullback', 'pressure', 'atrRatio', 'bandRatio',
   'rangeRatio', 'rvol', 'atrPct', 'space', 'slope', 'turnover', 'btcCorrelation', 'btcStrength', 'ethStrength',
   'delta', 'openInterest', 'funding', 'spread', 'flow', 'depthImbalance', 'wallAge', 'wallChange', 'wallMatched',
-  'wallReplenished', 'absorption', 'trend', 'range', 'short', 'frame', 'shelfAttacks', 'shelfCadence'] as const
+  'wallReplenished', 'absorption', 'trend', 'range', 'short', 'frame', 'shelfAttacks', 'shelfCadence',
+  'weeklyRangeATR', 'weeklyRoomATR', 'originFrame', 'finalApproachATR'] as const
 export type Features = (number | null)[]
 export type MarketInputs = { btcCorrelation?: number | null; btcStrength?: number | null; ethStrength?: number | null;
   delta?: number | null; turnover?: number | null; oi?: number | null; funding?: number | null }
@@ -39,6 +41,7 @@ export function makePattern(row: Setup, at: number, price: number, market: Marke
   const visibleDepth = usable ? usable.bidNotional + usable.askNotional : 0
   const analytics = row.marketFacts?.analytics
   const live = analytics && analytics.availableAt <= at * 1000 && at * 1000 - analytics.availableAt <= 300000 ? analytics : undefined
+  const weekly = row.weeklyContext
   const raw: (number | null | undefined)[] = [row.levelScore, row.level.touches, Math.log1p(Math.max(0, at - row.level.createdAt)),
     sign * (edge - price) / atr, pulls.length >= 2 && pulls[0] > 0 ? 1 - pulls.at(-1)! / pulls[0] : null, shape?.directionShare,
     structure?.atrRatio, structure?.bbRatio, shape?.rangeRatio, row.rvol, row.volatilityPct, row.scenario?.freeSpaceATR,
@@ -51,7 +54,9 @@ export function makePattern(row: Setup, at: number, price: number, market: Marke
     wall?.replenished == null ? null : wall.replenished / wall.notional,
     usable?.flow ? Number((usable.flow.absorptionPrices ?? []).some((p) => Math.abs(p - edge) <= 0.5 * atr)) : null,
     Number(row.boundaryType === 'trend'), Number(row.boundaryType === 'range'), Number(sign < 0), Math.log(frameSeconds(row.frame)),
-    shape?.shelf?.attacks, shape?.shelf?.cadenceRatio]
+    shape?.shelf?.attacks, shape?.shelf?.cadenceRatio,
+    weekly ? (weekly.high - weekly.low) / atr : null, weekly ? sign * ((sign > 0 ? weekly.high : weekly.low) - edge) / atr : null,
+    weekly ? Math.log(frameSeconds(weekly.origin)) : null, weekly?.finalApproachATR]
   return { id: episodeId(row), frame: row.frame, symbol: row.symbol, direction: row.direction,
     boundary: row.boundaryType ?? 'horizontal', at, features: raw.map(safe), edge, atr,
     entry: edge + sign * atr * hunterDefaults.bufferATR, stop: row.scenario?.invalidation ?? edge - sign * (row.level.high - row.level.low + 0.25 * atr),
@@ -101,6 +106,7 @@ export function upperBound(bars: Bar[], time: number) {
 export function* learnPatterns(symbol: string, series: Record<string, Bar[]>, btc: Bar[], eth: Bar[], tickSize?: number,
   extra?: (at: number) => MarketInputs): Generator<Example[], void> {
   const minutes = series['1m'] ?? []
+  let weeklyAt = -1, weekly: WeeklyStructure | undefined
   for (const frame of ['5m', '15m']) {
     const base = series[frame] ?? [], step = frameSeconds(frame), seen = new Set<string>()
     for (let end = analysisConfig.minHistory; end <= base.length; end += frame === '5m' ? 3 : 1) {
@@ -117,8 +123,16 @@ export function* learnPatterns(symbol: string, series: Record<string, Bar[]>, bt
         const data = series[tf] ?? [], to = upperBound(data, cutoff - frameSeconds(tf) + 1)
         return { frame: tf, bars: data.slice(Math.max(0, to - analysisConfig.history), to) }
       })
+      const quarter = closeAt(cutoff, 900)
+      if (weeklyAt !== quarter) {
+        weeklyAt = quarter
+        weekly = structureFromSeries(Object.fromEntries(['15m', '1H', '4H'].map((tf) => {
+          const data = series[tf] ?? [], end = closeAt(quarter, frameSeconds(tf))
+          return [tf, data.slice(upperBound(data, end - structureWindows.historyHours * 3600), upperBound(data, end))]
+        })), quarter, tickSize)
+      }
       const report = analyzeMarket({ symbol, frame, bars, now: cutoff * 1000, higherSeries: context, tickSize,
-        earlyTracking: true, hunterPolicy: hunterDefaults }, analysisConfig)
+        earlyTracking: true, hunterPolicy: hunterDefaults, weekly, structureWindows }, analysisConfig)
       const bench = (data: Bar[]) => { const to = upperBound(data, at); return data.slice(Math.max(0, to - 65), to) }
       const sample = closed.slice(-61), b = alignedContext(sample, bench(btc)), e = alignedContext(sample, bench(eth))
       const flowBars = closed.slice(-20), volume = flowBars.reduce((sum, bar) => sum + bar.volume, 0)

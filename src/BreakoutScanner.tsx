@@ -6,6 +6,8 @@ import type { Invalidation, SignalLock } from './analysis/signalStability'
 import { boundaryDistance, decodeRadar, isWarning, radarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
 import { summarizeRadar } from './analysis/radarJournal'
 import { requiredFilters, type RadarReason, type summarizeDecisions } from './analysis/radarDiagnostics'
+import { structureWindows, type StructureWindows } from './analysis/weeklyStructure'
+import type { HistoryCoverage } from './analysis/weeklyHistory'
 import type { SignalOutcome } from './analysis/outcomes'
 import { topSetups } from './analysis/runtime'
 import { decodeScannerSettings } from './analysis/scannerSettings'
@@ -25,6 +27,7 @@ type Progress = {
   at: number; staleModels: number
   radarTiming?: { transport: (number | null)[]; processing: (number | null)[]; count: number; skew: number }
   radarDiagnostics?: ReturnType<typeof summarizeDecisions>
+  historyCoverage?: HistoryCoverage
 }
 type Result = {
   type: 'result'; symbol: string; frame: string; rows: ScanRow[]; alerts: ScanRow[]
@@ -85,6 +88,7 @@ const rejectionLabels: Record<RadarReason, string> = {
   'moving-away': 'Ціна активно віддаляється від рівня',
   'stability-pending': 'Чекаємо другого незалежного оновлення',
   'touch-geometry': 'Фактичні екстремуми не відповідають геометрії рівня',
+  'weekly-history': 'Історія структури ще завантажується або містить пропуски',
   'level-history': 'Замало історії між перевіреними дотиками', 'near-distance': 'Ціна за межами зони наближення в ATR',
   'market-noise': 'Коливання без достатнього спрямованого прогресу', 'deep-pullback': 'Останній відкат занадто глибокий',
   'strong-rejection': 'Остання атака завершилася сильним відкиданням', 'few-attacks': 'Замало недавніх атак на рівень',
@@ -205,7 +209,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     return () => { clearInterval(interval); for (const stop of feeds.values()) stop() }
   }, [running, selectedSymbol, policy.levelScore, policy.minTouches])
   const displayed = useRef(new Set<string>())
-  const latest = useRef({ markets, policy, radarPolicy, geometry, alertPolicy, watch })
+  const latest = useRef({ markets, policy, radarPolicy, geometry, alertPolicy, watch, selectedSymbol })
   useEffect(() => {
     const rank = (event: Event) => {
       const item = (event as CustomEvent<{ signalId: string; probability: number; at: number }>).detail
@@ -218,7 +222,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     window.addEventListener('breakout-learning-rank', rank)
     return () => window.removeEventListener('breakout-learning-rank', rank)
   }, [])
-  useEffect(() => { latest.current = { markets, policy, radarPolicy, geometry, alertPolicy, watch } }, [markets, policy, radarPolicy, geometry, alertPolicy, watch])
+  useEffect(() => { latest.current = { markets, policy, radarPolicy, geometry, alertPolicy, watch, selectedSymbol } }, [markets, policy, radarPolicy, geometry, alertPolicy, watch, selectedSymbol])
   useEffect(() => {
     const instance = new Worker(new URL('./analysis/scanner.worker.ts', import.meta.url), { type: 'module' })
     worker.current = instance
@@ -280,6 +284,14 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   useEffect(() => { worker.current?.postMessage({ type: 'markets', markets }) }, [markets])
   useEffect(() => { worker.current?.postMessage({ type: 'watch', ids: watch }) }, [watch])
   const symbols = markets.map((market) => market.symbol).sort().join(',')
+  const [windows, setWindows] = useSavedState<StructureWindows>('crypto-structure-windows', structureWindows, (raw) => {
+    const source = raw as Partial<StructureWindows> | null
+    return Object.fromEntries(Object.entries(structureWindows).map(([key, fallback]) => {
+      const value = source?.[key as keyof StructureWindows]
+      const [min, max] = key === 'historyHours' ? [24, 336] : key === 'finalMinutes' ? [5, 30] : [1, 168]
+      return [key, Number.isFinite(value) ? Math.round(Math.max(min, Math.min(max, value!))) : fallback]
+    })) as StructureWindows
+  })
   const configKey = JSON.stringify({ policy, radarPolicy, geometry })
   useEffect(() => {
     if (!running || !symbols) return
@@ -289,7 +301,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       setProgress(null); setError(''); setEntries({}); setCooldown(0)
       const saved = latest.current
       worker.current?.postMessage({ type: 'start', markets: saved.markets, frames: saved.policy.frames,
-        favorites: [], config: saved.geometry, hunter: saved.policy, radar: saved.radarPolicy, watched: saved.watch, journal: { events, snapshots, outcomes, radar, stability } })
+        favorites: [saved.selectedSymbol], config: saved.geometry, hunter: saved.policy, radar: saved.radarPolicy, structureWindows: windows, watched: saved.watch, journal: { events, snapshots, outcomes, radar, stability } })
     }
     void Promise.all([readRecords<SignalEvent>('events', 5000), readRecords<SignalSnapshot>('signals', 5000),
       readRecords<SignalOutcome>('outcomes', 5000), readRecords<RadarRecord>('radar', 15000),
@@ -297,7 +309,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       .then(([events, snapshots, outcomes, radar, stability]) => start(events, snapshots, outcomes, radar, stability))
       .catch((issue) => { if (!cancelled) { setError(String(issue)); setRunning(false) } })
     return () => { cancelled = true; worker.current?.postMessage({ type: 'stop' }) }
-  }, [running, symbols, configKey])
+  }, [running, symbols, configKey, windows])
 
   const marketMap = useMemo(() => new Map(markets.map((market) => [market.symbol, market])), [markets])
   const { groups, duplicates } = useMemo(() => {
@@ -481,6 +493,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           onChange={(e) => setAlertPolicy({ ...alertPolicy, stages: e.target.checked ? [...alertPolicy.stages, stage] : alertPolicy.stages.filter((value) => value !== stage) })} />{statusLabels[stage] ?? stage}</label>)}
       </details>
       <details><summary>Діагностика відбору пробоїв</summary>
+        {progress?.historyCoverage && <p>Повна історія {progress.historyCoverage.complete}/{progress.totalPairs} пар · перевірено {progress.historyCoverage.pairs} · свічки 1m {progress.historyCoverage.candles.toLocaleString('uk-UA')}/{progress.historyCoverage.expected.toLocaleString('uk-UA')} · помилки {progress.historyCoverage.errors}</p>}
         {progress?.radarDiagnostics ? <>
           <dl className="scanner-filter-grid">
             <dt>Знайдені рівні</dt><dd>{progress.radarDiagnostics.funnel.found}</dd>
@@ -504,6 +517,20 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               <tr key={item.reason}><td>{rejectionLabels[item.reason]}</td><td>{item.all}</td><td>{item.near}</td><td>{item.only}</td></tr>)}</tbody></table>
           <p>Підрахунок за останнім рішенням для кожного рівня. Один рівень може не пройти кілька фільтрів.</p>
         </> : <p>Дані з’являться після запуску сканування.</p>}
+      </details>
+      <details><summary>Вікна структури</summary>
+        <div className="scanner-filter-grid">
+          {([['historyHours', 'Історія, год', 24, 336], ['mediumHours', 'Структура, год', 1, 168],
+            ['freshnessHours', 'Актуальність, год', 1, 168], ['setupHours', 'Формація, год', 1, 168],
+            ['pressureMinutes', 'Підтиснення, хв', 1, 168], ['finalMinutes', 'Фінальна фаза, хв', 5, 30]] as const)
+            .map(([key, label, min, max]) => <label key={key}>{label}
+              <input type="number" min={min} max={max} defaultValue={windows[key]} onBlur={(event) => {
+                const value = event.target.valueAsNumber
+                if (Number.isInteger(value) && value >= min && value <= max && value !== windows[key]) setWindows({ ...windows, [key]: value })
+                else event.target.value = String(windows[key])
+              }} />
+            </label>)}
+        </div>
       </details>
       <details><summary>Час обробки радара</summary>
         <p>Пари з перевіреними свічками {progress?.coveredPairs ?? 0}/{markets.length} · активні рівні на {progress?.watchCount ?? 0} парах · швидкі потоки {progress?.hotCount ?? 0}</p>

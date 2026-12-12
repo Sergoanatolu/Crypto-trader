@@ -10,7 +10,7 @@ import { atrSeries, clamp, confirmedPivots, mean, relativeVolume, validateBars }
 import { horizontalLevels } from './horizontal.ts'
 import { compressionContext, detectCompression, detectConsolidation, trendLines } from './formations.ts'
 import { priceDrivesTrendCross } from './breakoutEvidence.ts'
-import { touchATRSeries } from './touches.ts'
+import { detectorConfig, detectTouches, touchATRSeries } from './touches.ts'
 
 export { scoreFactors } from './scoring.ts'
 
@@ -71,8 +71,25 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   report.consolidation = detectConsolidation(bars, atr, frame, cfg, tickSize, contactAtr)
   const policy = input.hunterPolicy ?? hunterDefaults
   const boundaries: [Zone, BoundaryType, number?][] = report.levels.map((zone) => [zone, 'horizontal'])
-  const compressionInputs = compressionContext(bars, atr, pivots, cfg)
-  const seen = { high: Math.max(...bars.map((bar) => bar.high)), low: Math.min(...bars.map((bar) => bar.low)) }
+  const weekly = input.weekly && input.weekly.at <= decision && decision - input.weekly.at <= 1800 ? input.weekly : undefined
+  const windows = input.structureWindows
+  const compressionCfg = windows && weekly ? { ...cfg, compressionWindow: Math.max(cfg.pivotRadius * 2 + 1,
+    Math.ceil(Math.min(windows.setupHours * 60, windows.pressureMinutes) * 60 / step)) } : cfg
+  const preparationCfg = windows && weekly ? { ...cfg, compressionWindow: Math.min(bars.length,
+    Math.max(compressionCfg.compressionWindow, Math.ceil(windows.setupHours * 3600 / step))) } : cfg
+  const compressionInputs = compressionContext(bars, atr, pivots, preparationCfg)
+  const pressureInputs = preparationCfg === cfg ? compressionInputs : compressionContext(bars, atr, pivots, compressionCfg)
+  const seen = { high: bars.reduce((value, bar) => Math.max(value, bar.high), weekly?.high ?? -Infinity),
+    low: bars.reduce((value, bar) => Math.min(value, bar.low), weekly?.low ?? Infinity) }
+  if (weekly && windows && step <= 900) {
+    for (const zone of weekly.levels) {
+      if (zone.projection || zone.breakTime !== null || zone.touches < policy.minTouches
+        || decision - zone.lastTouch > windows.mediumHours * 3600) continue
+      const repeated = boundaries.some(([other]) => other.originalKind === zone.originalKind && other.breakTime === null
+        && Math.abs(other.price - zone.price) <= Math.min(other.high - other.low, zone.high - zone.low) / 2)
+      if (!repeated) boundaries.push([trackBoundary(zone, bars, atr, cfg, tickSize * tickBuffer, frame), zone.formationOrigin === 'range' ? 'range' : 'horizontal'])
+    }
+  }
   if (input.earlyTracking) report.modelRejections = []
   const rejectModel = (id: string, reason: NonNullable<Report['modelRejections']>[number]['reason'], levelValid = false) => {
     report.modelRejections?.push({ id: `model:${symbol}:${id}`, reason, levelValid })
@@ -80,7 +97,7 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   const add = (zone: Zone, boundaryType: BoundaryType, rangeScore = 0) => {
     const edge = edgeAt(zone, zone.originalKind === 'high' ? 'LONG' : 'SHORT', decision)
     const contacts = zone.touchHistory?.valid.filter((touch) => touch.confirmedAt <= decision) ?? []
-    const freshContacts = contacts.filter((touch) => decision - touch.at <= cfg.compressionWindow * step).length
+    const freshContacts = contacts.filter((touch) => decision - touch.at <= (windows && weekly ? windows.freshnessHours * 3600 : cfg.compressionWindow * step)).length
     const geometryValid = contacts.length > 0 && mean(contacts.map((touch) => touch.deviation)) <= cfg.touchGeometry
     zone = { ...zone, evidence: { validContacts: contacts.length, freshContacts, widthATR: (zone.high - zone.low) / a, geometryValid },
       distancePct: Math.abs(price - edge) / price * 100, distanceATR: Math.abs(price - edge) / a }
@@ -91,7 +108,17 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
       rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range', true); return
     }
-    const compression = zone.breakTime === null ? detectCompression(bars, atr, pivots, zone, cfg, compressionInputs) : null
+    let compressionZone = zone
+    if (zone.breakTime === null && weekly && windows && frameSeconds(zone.frame) > step && !zone.projection) {
+      const start = Math.max(0, bars.length - preparationCfg.compressionWindow)
+      const local = detectTouches(bars, contactAtr, start, {
+        kind: zone.originalKind, width: (zone.high - zone.low) / 2, center: () => zone.price, knownAt: zone.createdAt,
+      }, detectorConfig(cfg), tickSize, step)
+      compressionZone = { ...zone, touchHistory: local, touchTimes: local.valid.map(({ at }) => at) }
+    }
+    const prepared = zone.breakTime === null ? detectCompression(bars, atr, pivots, compressionZone, preparationCfg, compressionInputs) : null
+    const pressure = prepared && pressureInputs !== compressionInputs ? detectCompression(bars, atr, pivots, compressionZone, compressionCfg, pressureInputs) : null
+    const compression = pressure?.evidence && prepared?.evidence && pressure.evidence.pullbacks.length >= 2 ? pressure : prepared
     if (compression && (!report.compression || compression.score > report.compression.score)) report.compression = compression
     const htf = matching(zone)
     const confluence = higher.length ? Boolean(htf.length) : null
@@ -107,6 +134,15 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
       factors: scored.factors, coveragePct: scored.factors.filter((factor) => factor.value !== null).reduce((sum, factor) => sum + factor.weight, 0),
       rvol: report.rvol, volatilityPct: a / price * 100, relatedFrames: htf,
       confirmed: true, signalTime: eventAt, eventAt, updatedAt: decision, confluence,
+      weeklyContext: weekly && windows ? {
+        high: weekly.high, low: weekly.low, origin: zone.frame, hours: weekly.hours,
+        finalApproachATR: (() => {
+          const prior = bars.at(-Math.max(2, Math.ceil(windows.finalMinutes * 60 / step) + 1))
+          if (!prior || a <= 0) return null
+          const side = zone.originalKind === 'high' ? 1 : -1
+          return side * (price - prior.close - (zone.projection?.perSecond ?? 0) * (bars.at(-1)!.time - prior.time)) / a
+        })(),
+      } : undefined,
     }
     setup.scenario = scenario(setup, barriers, undefined, cfg.breakATR, seen)
     const result = grade(setup, policy)
@@ -156,7 +192,7 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     }))
     boundaries.push([scored, 'trend'])
   }
-  const barriers = [...boundaries.map(([zone]) => zone), ...higher.flatMap((item) => item.levels)]
+  const barriers = [...boundaries.map(([zone]) => zone), ...higher.flatMap((item) => item.levels), ...(weekly?.levels ?? [])]
   for (const boundary of boundaries) add(...boundary)
   report.setups.sort((x, y) => (y.setupScore ?? 0) - (x.setupScore ?? 0))
   return report

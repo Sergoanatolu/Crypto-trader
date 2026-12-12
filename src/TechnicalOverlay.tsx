@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Logical, UTCTimestamp } from 'lightweight-charts'
 import type { DrawingChart } from './DrawingTools'
-import type { Report, Setup } from './analysis/types'
+import type { Report, Setup, Zone } from './analysis/types'
 import { analysisConfig, frameSeconds } from './analysis/config'
 import { decodeScannerSettings } from './analysis/scannerSettings'
 import { useSavedState } from './useSavedState'
@@ -21,7 +21,7 @@ function decodeLayers(value: unknown) {
   if (Number.isFinite(saved.maxLevels)) result.maxLevels = Math.max(1, Math.min(20, saved.maxLevels!))
   return result
 }
-export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; focusedOnly?: boolean }) {
+export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, structureLevel, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; structureLevel?: Zone; focusedOnly?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), [report, setReport] = useState<Report | null>(null)
   const [layers] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
   const focusedOnce = useRef<string | undefined>(undefined)
@@ -35,8 +35,8 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
     window.addEventListener('breakout-market-facts', update)
     return () => window.removeEventListener('breakout-market-facts', update)
   }, [symbol])
-  const snapshot = useRef({ report, layers, focusId, focusSetup })
-  useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup } }, [report, layers, focusId, focusSetup])
+  const snapshot = useRef({ report, layers, focusId, focusSetup, structureLevel })
+  useEffect(() => { snapshot.current = { report, layers, focusId, focusSetup, structureLevel } }, [report, layers, focusId, focusSetup, structureLevel])
   useEffect(() => {
     if (!focusId || focusedOnce.current === focusId) return
     const setup = focusSetup ?? report?.setups.find((s) => s.id === focusId)
@@ -72,7 +72,10 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
     let drawnBook: LiveFacts['book']
     let previousViewport = ''
     const render = () => {
-      const w = api.chart.timeScale().width(), h = api.chart.panes()[0].getHeight(), dpr = window.devicePixelRatio || 1
+      if (!api.active()) return
+      const pane = api.chart.panes()[0]
+      if (!pane) { animation = requestAnimationFrame(render); return }
+      const w = api.chart.timeScale().width(), h = pane.getHeight(), dpr = window.devicePixelRatio || 1
       const range = api.chart.timeScale().getVisibleLogicalRange()
       const book = depth.current && Date.now() - depth.current.receivedAt <= 5000 ? depth.current : undefined
       const viewport = `${w}:${h}:${dpr}:${range?.from}:${range?.to}:${api.candles.coordinateToPrice(0)}:${api.candles.coordinateToPrice(h)}`
@@ -90,8 +93,8 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
         ctx.font = '10px monospace'; ctx.fillStyle = color
         ctx.fillText(`${wall.side.toUpperCase()} ${(wall.notional / 1000).toFixed(0)}k USDT`, x + 4, py - 3)
       }
-      const { report: r, layers: l, focusId: focus, focusSetup: focusRow } = snapshot.current
-      if (r || focusRow) {
+      const { report: r, layers: l, focusId: focus, focusSetup: focusRow, structureLevel: selectedLevel } = snapshot.current
+      if (r || focusRow || selectedLevel) {
         const labelRows: number[] = []
         const y = (price: number) => api.candles.priceToCoordinate(price)
         const x = (time: number) => {
@@ -123,6 +126,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
             }
           }
         }
+        if (selectedLevel && selectedLevel.id !== focusRow?.level.id) drawTouches(selectedLevel.touchHistory, '#e7a96d')
         if (!focusedOnly && l.consolidation && r?.consolidation) { const c = r.consolidation; zone(c.start, c.end, c.low, c.high, '#a697de22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Консолідація ${c.score} · ${c.bars} св.`, xx, yy - 5, '#b6a8ec') }
         const compression = focusedOnly ? focusRow?.structure : r?.compression
         if (l.compression && compression && (compression.score >= 60 || focusRow?.status === 'PRE_BREAKOUT' || focusRow?.status === 'IMMINENT')) {

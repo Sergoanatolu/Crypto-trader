@@ -1,7 +1,8 @@
 import type { Setup } from './analysis/types'
 import { TechnicalOverlay } from './TechnicalOverlay'
 import { ChartRuler } from './ChartRuler'
-import { fetchBars } from './marketBars'
+import { fetchBars, fetchChartStructure } from './marketBars'
+import type { WeeklyStructure } from './analysis/weeklyStructure'
 import { useLevelAlerts, watchKey } from './useLevelAlerts'
 import { findStructureLevels } from './structureLevels'
 import { useEffect, useRef, useState } from 'react'
@@ -21,7 +22,7 @@ import { defaultTimeframes, decodeTimeframes } from './timeframes'
 
 const frames = defaultTimeframes
 
-export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, hunter = false }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; hunter?: boolean }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, hunter = false }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; hunter?: boolean }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -80,6 +81,37 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
   const [drawingApi, setDrawingApi] = useState<(DrawingChart & { identity: string }) | null>(null)
   const [visibleFrames, setVisibleFrames, timeframeStorageError] = useSavedState('vanta-timeframes-v1', defaultTimeframes, decodeTimeframes)
   const [frame, setFrame] = useState(() => initialFrame ?? (visibleFrames.includes('5m') ? '5m' : visibleFrames[0]))
+  const [historyHours, setHistoryHours] = useState(168)
+  const [marketStructure, setMarketStructure] = useState<{ symbol: string; hours: number; snapshot?: WeeklyStructure }>()
+  const [selectedStructure, setSelectedStructure] = useState('')
+  useEffect(() => {
+    if (!hunter) return
+    const controller = new AbortController()
+    const refresh = () => {
+      void fetchChartStructure(symbol, historyHours, controller.signal, tickSize).then((snapshot) => {
+        if (!controller.signal.aborted) setMarketStructure({ symbol, hours: historyHours, snapshot })
+      }).catch(() => {
+        if (!controller.signal.aborted) setMarketStructure({ symbol, hours: historyHours })
+      })
+    }
+    refresh()
+    const timer = setInterval(refresh, 900000)
+    return () => { clearInterval(timer); controller.abort() }
+  }, [hunter, symbol, historyHours, tickSize])
+  const snapshot = marketStructure?.symbol === symbol && marketStructure.hours === historyHours ? marketStructure.snapshot : undefined
+  const chartZones = snapshot?.levels.filter((zone) => !zone.projection && zone.score >= 45
+    && !['FALSE_BREAKOUT', 'INVALIDATED'].includes(zone.status)).slice(0, 6)
+  const zone = chartZones?.find((candidate) => candidate.id === selectedStructure)
+  const focused = focusSetup?.symbol === symbol ? focusSetup : undefined
+  useEffect(() => {
+    if (!drawingApi?.active() || !snapshot || !hunter) return
+    const zones = snapshot.levels.filter((level) => !level.projection && level.score >= 45 && !['FALSE_BREAKOUT', 'INVALIDATED'].includes(level.status)).slice(0, 6)
+    const lines = zones.flatMap((level) => [level.low, level.high].map((price, index) => drawingApi.candles.createPriceLine({
+      price, color: level.kind === 'high' ? '#c38d54' : '#459f93', lineWidth: 1, lineStyle: 2, axisLabelVisible: index === 0,
+      title: index === 0 ? `${level.frame} · ${level.touches}` : '',
+    })))
+    return () => { if (drawingApi.active()) lines.forEach((line) => drawingApi.candles.removePriceLine(line)) }
+  }, [drawingApi, snapshot, hunter])
   const [editingFrames, setEditingFrames] = useState(false)
   const timeframeSettings = useRef<HTMLDivElement>(null)
   const timeframeButton = useRef<HTMLButtonElement>(null)
@@ -237,7 +269,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
         // Scrolling left again retries failed history requests.
       } finally {
         loadingOlder = false
-        if (advanced && !stopped && visible.current && !historyEnded && analysisBars.length < 2200) void loadOlder()
+        if (advanced && !stopped && !historyEnded && (hunter ? firstChartTime > Date.now() / 1000 - historyHours * 3600 : visible.current && analysisBars.length < 2200)) void loadOlder()
       }
     }
     const handleVisibleRange = () => {
@@ -321,27 +353,42 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
         chart.timeScale().setVisibleLogicalRange({ from: all.length - count, to: all.length + 5 })
 
         startSocket()
-        if (visible.current && analysisBars.length < 2200) void loadOlder()
+        if (hunter ? firstChartTime > Date.now() / 1000 - historyHours * 3600 : visible.current && analysisBars.length < 2200) void loadOlder()
       } catch {
         if (!stopped) { setError(true); setLoading(false) }
       }
     }
     void load()
     return () => { stopped = true; rebuildCurrent.current = () => {}; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
-  }, [symbol, frame, day, retry, onPrice, hunter])
+  }, [symbol, frame, day, retry, onPrice, hunter, historyHours])
 
   const identity = `${symbol}-${frame}-${day}-${retry}`
   const boundaryItems = insights?.identity === identity ? insights.items : []
   const selectedInsight = selectedLevel?.identity === identity && insights?.identity === identity
     ? insights.items.find((item) => item.level.time === selectedLevel.time && item.level.kind === selectedLevel.kind && item.level.sourceFrame === selectedLevel.sourceFrame) : undefined
 
-  return <div ref={shell} className={`local-chart-shell auto-chart-shell${isFullscreen ? ' chart-fullscreen' : ''}`}>
+  return <div ref={shell} className={`local-chart-shell auto-chart-shell${hunter ? ' chart-with-structure' : ''}${isFullscreen ? ' chart-fullscreen' : ''}`}>
     <div className="chart-header">
       <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{[...new Set([...visibleFrames, frame])].map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button>{!hunter && <button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Межі руху</button>}{hunter && <button aria-pressed={showDrawing} onClick={() => setShowDrawing((value) => !value)}>Малювання</button>}</div>
       <button ref={fullscreenButton} className="chart-fullscreen-button" type="button" aria-label={isFullscreen ? 'Вийти з повного екрана' : 'На повний екран'} title={isFullscreen ? 'Вийти з повного екрана (Esc)' : 'На повний екран'} aria-pressed={isFullscreen} disabled={fullscreenPending} onClick={() => { void toggleFullscreen() }}>
         {isFullscreen ? <Minimize size={21} /> : <Maximize size={21} />}
       </button>
     </div>
+    {hunter && <div className="local-chart-tools chart-structure-tools" aria-label="Структура ринку">
+      <label>Історія <select aria-label="Глибина історії" value={historyHours} onChange={(event) => { setHistoryHours(Number(event.target.value)); setSelectedStructure('') }}>
+        <option value={24}>24 год</option><option value={72}>3 дні</option><option value={168}>7 днів</option>
+        <option value={336}>14 днів</option><option value={720}>30 днів</option>
+      </select></label>
+      {!!chartZones?.length && <select aria-label="Значущі рівні" value={zone?.id ?? ''} onChange={(event) => setSelectedStructure(event.target.value)}>
+        <option value="">Значущі рівні</option>
+        {chartZones.map((level) => <option key={level.id} value={level.id}>{level.frame} · {level.kind === 'high' ? 'Опір' : 'Підтримка'} · {formatPrice(level.price)}</option>)}
+      </select>}
+      {zone && <span>{formatPrice(zone.low)}–{formatPrice(zone.high)} · {zone.touches} дотиків · {Math.floor((snapshot!.at - zone.createdAt) / 3600)} год</span>}
+      {!zone && focused && <span title={focused.structure?.reasons.join(' · ')}>{focused.level.frame} · {focused.level.touches} дотиків · підтиснення {Math.round(focused.compressionScore)}/100
+        {' · '}{focused.level.distancePct.toFixed(2)}% до межі
+        {focused.scenario?.target != null && ` · перешкода ${formatPrice(focused.scenario.target)}`}
+        {focused.scenario && ` · інвалідація ${formatPrice(focused.scenario.invalidation)}`}</span>}
+    </div>}
     {editingFrames && <div ref={timeframeSettings} id="timeframe-settings" className="timeframe-settings" role="group" aria-label="Видимі таймфрейми">
       <strong>Кнопки таймфреймів</strong>
       <div className="timeframe-options">{frames.map((value) => <label key={value}><input type="checkbox" checked={visibleFrames.includes(value)} disabled={visibleFrames.length === 1 && visibleFrames.includes(value)} onChange={() => toggleTimeframe(value)} />{value}</label>)}</div>
@@ -354,7 +401,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     {hunter && <span className="hunter-rvol">Volume / RVOL {displayRVOL?.toFixed(2) ?? 'N/A'}</span>}
     {error && <div className="chart-error" role="alert">Не вдалося завантажити Binance. <button onClick={() => setRetry((v) => v + 1)}>Повторити</button></div>}
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
-    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} />}
+    {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focusSetup?.frame === frame ? focusSetup : undefined} structureLevel={zone} />}
     {drawingApi?.identity === identity && <ChartRuler key={identity} api={drawingApi} shell={shell} container={container} />}
     {(!hunter || showDrawing) && drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
   </div>

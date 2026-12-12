@@ -6,7 +6,7 @@ import { LearningWorkspace } from './LearningWorkspace'
 import './App.css'
 const ignoreChartPrice = () => {}
 
-type Market = { symbol: string; name: string; price: string; rawPrice?: number; change: number; quoteVolume?: number; tickSize?: number; pulse?: number; exchangeAt?: number; direction?: 'up' | 'down' }
+type Market = { symbol: string; name: string; price: string; rawPrice?: number; change: number; quoteVolume?: number; tickSize?: number; listedAt?: number; pulse?: number; exchangeAt?: number; direction?: 'up' | 'down' }
 function App() {
   const [marketData, setMarketData] = useState<Market[]>([])
   const [selected, setSelected] = useState('BTCUSDT')
@@ -23,12 +23,18 @@ function App() {
       try {
         const [infoResponse, tickerResponse] = await Promise.all([fetch('https://fapi.binance.com/fapi/v1/exchangeInfo'), fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')])
         if (!infoResponse.ok || !tickerResponse.ok) throw new Error(`Binance ${infoResponse.status}/${tickerResponse.status}`)
-        const info = await infoResponse.json() as { symbols: { symbol: string; baseAsset: string; quoteAsset: string; contractType: string; status: string; filters?: { filterType: string; tickSize?: string }[] }[] }
+        const info = await infoResponse.json() as { symbols: { symbol: string; baseAsset: string; quoteAsset: string; contractType: string; status: string; onboardDate?: number; filters?: { filterType: string; tickSize?: string }[] }[] }
         const tickers = await tickerResponse.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }[]
         const tickerMap = new Map(tickers.map((ticker) => [ticker.symbol, ticker]))
-        const liveMarkets = info.symbols.filter((item) => item.quoteAsset === 'USDT' && item.contractType === 'PERPETUAL' && item.status === 'TRADING' && tickerMap.has(item.symbol) && Number(tickerMap.get(item.symbol)?.lastPrice) > 0 && Number.isFinite(Number(tickerMap.get(item.symbol)?.quoteVolume))).map((item) => {
+        const liveMarkets = info.symbols.filter((item) => item.quoteAsset === 'USDT' && item.contractType === 'PERPETUAL' && item.status === 'TRADING').map((item) => {
           const ticker = tickerMap.get(item.symbol)
-          return { symbol: item.symbol, name: item.baseAsset, tickSize: Number(item.filters?.find((filter) => filter.filterType === 'PRICE_FILTER')?.tickSize) || undefined, pulse: Date.now(), quoteVolume: Number(ticker?.quoteVolume ?? 0), price: Number(ticker?.lastPrice ?? 0).toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker?.priceChangePercent ?? 0) }
+          const rawPrice = Number(ticker?.lastPrice), quoteVolume = Number(ticker?.quoteVolume)
+          const priced = Number.isFinite(rawPrice) && rawPrice > 0
+          return { symbol: item.symbol, name: item.baseAsset, listedAt: item.onboardDate ? item.onboardDate / 1000 : undefined,
+            tickSize: Number(item.filters?.find((filter) => filter.filterType === 'PRICE_FILTER')?.tickSize) || undefined,
+            pulse: priced ? Date.now() : undefined, quoteVolume: Number.isFinite(quoteVolume) ? quoteVolume : undefined,
+            rawPrice: priced ? rawPrice : undefined, price: priced ? rawPrice.toLocaleString('en-US', { maximumFractionDigits: 8 }) : '',
+            change: Number(ticker?.priceChangePercent) }
         })
         if (!liveMarkets.length) throw new Error('No valid perpetual market data')
         if (!stopped) { setMarketData(liveMarkets); setMarketError(''); timer = setTimeout(() => { void loadMarkets() }, 600000) }
@@ -69,15 +75,15 @@ function App() {
   }, [])
 
   const scanMarkets = useMemo(() => marketData.map((m) => ({
-    symbol: m.symbol, name: m.name, quoteVolume: m.quoteVolume ?? 0, change: m.change,
-    price: m.rawPrice ?? Number(m.price.replace(/,/g, '')), observedAt: m.pulse, exchangeAt: m.exchangeAt, tickSize: m.tickSize,
+    symbol: m.symbol, name: m.name, quoteVolume: m.quoteVolume ?? NaN, change: m.change,
+    price: m.rawPrice, observedAt: m.pulse, exchangeAt: m.exchangeAt, tickSize: m.tickSize, listedAt: m.listedAt,
   })), [marketData])
   return <main className="app-shell terminal-host hunter-host">
     <LearningWorkspace markets={scanMarkets} symbol={selected} row={chartSetup}>{({ assistant }) =>
     <BreakoutScanner markets={scanMarkets} connection={connection} marketError={marketError}
       onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket} assistant={assistant}>
       <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`}
-        symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice}
+        symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice} tickSize={scanMarkets.find((item) => item.symbol === selected)?.tickSize}
         focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} hunter />
     </BreakoutScanner>}
     </LearningWorkspace>

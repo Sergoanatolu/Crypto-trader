@@ -4,7 +4,7 @@ import type { LiveFacts } from '../market/facts.ts'
 import { beforeBoundaryCenter, isPreBreakout } from '../analysis/hunter.ts'
 import { isWarning } from '../analysis/preBreakout.ts'
 import { candlesAt, Collector, get, getAll, put, saveFlow, stats, visit, type FlowMinute, type LiveExample, type MarketHistory } from './storage.ts'
-import { labelPattern, learnPatterns, learningFrames, makePattern, type Example, type Series } from './patterns.ts'
+import { featureNames, labelPattern, learnPatterns, learningFrames, makePattern, type Example, type Series } from './patterns.ts'
 import { learningDataVersion, metrics, outcome, predict, trainModel, type Model } from './model.ts'
 import { batchPaper, paperMetrics, plan, profile, similar, simulateTrade, type PaperPolicy, type PaperTrade } from './research.ts'
 
@@ -25,6 +25,7 @@ async function allExamples() {
   return examplesPromise ??= (async () => {
     let sample: { rank: number; row: Example }[] = []
     const add = (row: Example) => {
+      if (row.features.length !== featureNames.length) return
       let rank = 2166136261
       for (const char of row.id) rank = Math.imul(rank ^ char.charCodeAt(0), 16777619)
       sample.push({ rank: rank >>> 0, row })
@@ -61,7 +62,7 @@ async function start(action: Checkpoint['action'], task: Task) {
   controller = run; paused = false
   const { signal } = run
   task = { markets: [...new Map(task.markets.filter((market) => /^[A-Z0-9]{3,30}USDT$/.test(market.symbol)).map((market) => [market.symbol, market])).values()],
-    days: Math.max(2, Math.min(90, Math.floor(task.days) || 7)), budget: Math.max(64, Math.min(4096, Math.floor(task.budget) || 512)) }
+    days: Math.max(2, Math.min(180, Math.floor(task.days) || 30)), budget: Math.max(64, Math.min(4096, Math.floor(task.budget) || 512)) }
   lastTask = { action, task }
   let progress = 0, lastAnnounced = 0, completed = false
   const checkQuota = async () => {
@@ -99,7 +100,8 @@ async function start(action: Checkpoint['action'], task: Task) {
         const items = await Promise.all(learningFrames.map((frame) => readSeries(market.symbol, frame)))
         const series = Object.fromEntries(learningFrames.map((frame, i) => [frame, items[i]]))
         const financing = await get<MarketHistory>('market', market.symbol)
-        const examples = new Map((await get<Example[]>('examples', market.symbol) ?? []).filter((item) => item.at >= (items[0][0]?.time ?? 0))
+        const examples = new Map((await get<Example[]>('examples', market.symbol) ?? []).filter((item) =>
+          item.features.length === featureNames.length && item.at >= (items[0][0]?.time ?? 0))
           .map((item) => [item.id, item]))
         let steps = 0
         for (const batch of learnPatterns(market.symbol, series, btc, eth, market.tickSize, (at) => marketFacts(financing, at))) {

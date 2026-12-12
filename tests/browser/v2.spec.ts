@@ -7,7 +7,7 @@ import { beforeBoundaryCenter, edgeAt, hunterDefaults, isPreBreakout } from '../
 import { crossedInBars, episodeId, priorImpulse } from '../../src/analysis/preBreakout'
 import type { Bar } from '../../src/levels'
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/btcusdt-5m.json', import.meta.url), 'utf8'))
-async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void; onBase?: (bars: Bar[]) => void } = {}) {
+async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void; onBase?: (bars: Bar[]) => void; onWeekly?: () => void } = {}) {
   await mockWorkerSockets(context)
   const symbols = ['BTCUSDT', 'ETHUSDT', ...Array.from({ length: Math.max(0, (options.count ?? 2) - 2) }, (_, i) => `LOAD${i}USDT`)]
   await context.routeWebSocket(/fstream/, (socket) => options.socket?.(socket))
@@ -21,11 +21,33 @@ async function provider(context: BrowserContext, options: { count?: number; sock
     if (url.pathname.endsWith('premiumIndex')) return route.fulfill({ json: { lastFundingRate: '0.0001', nextFundingTime: Date.now() + 3600000, markPrice: '47300' } })
     if (url.pathname.endsWith('fundingRate')) return route.fulfill({ json: [] })
     const frame = url.searchParams.get('interval') ?? '5m', seconds = Number.parseInt(frame) * (frame.endsWith('h') ? 3600 : frame.endsWith('d') ? 86400 : frame.endsWith('w') ? 604800 : 60)
+    if (frame === '1m' && url.searchParams.has('startTime')) options.onWeekly?.()
     const last = Math.floor(Number(url.searchParams.get('endTime') ?? Date.now()) / 1000 / seconds) * seconds
-    if (frame === '5m' && url.searchParams.get('symbol') === 'BTCUSDT') options.onBase?.(fixture.bars.map((bar: Bar, i: number) => ({ ...bar, time: last - (498 - i) * seconds })))
+    if (frame === '5m' && !url.searchParams.has('endTime') && url.searchParams.get('symbol') === 'BTCUSDT') options.onBase?.(fixture.bars.map((bar: Bar, i: number) => ({ ...bar, time: last - (498 - i) * seconds })))
     return route.fulfill({ json: fixture.bars.map((b: Record<string, number>, i: number) => [(last - (498 - i) * seconds) * 1000, b.open, b.high, b.low, b.close, b.volume, 0, 0, 0, b.volume * 0.55]) })
   })
 }
+test('structure coverage survives scanner restart and the chart can switch periods', async ({ context, page }) => {
+  let pages = 0
+  await provider(context, { onWeekly: () => { pages++ } })
+  await context.addInitScript(() => localStorage.setItem('crypto-structure-windows', JSON.stringify({ historyHours: 24 })))
+  await page.goto('./')
+  const chartHistory = page.getByRole('combobox', { name: 'Глибина історії' })
+  await expect(chartHistory).toHaveValue('168')
+  await chartHistory.selectOption('72')
+  await expect(chartHistory).toHaveValue('72')
+  const toggle = page.locator('.hunter-bar > button').first()
+  await toggle.click()
+  await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
+  await page.getByText('Діагностика відбору пробоїв', { exact: true }).click()
+  await expect(page.getByText(/Повна історія 2\/2/)).toBeVisible({ timeout: 20000 })
+  expect(pages).toBeGreaterThan(4)
+  await toggle.click()
+  const loaded = pages
+  await toggle.click()
+  await expect(page.getByText(/Повна історія 2\/2/)).toBeVisible({ timeout: 20000 })
+  expect(pages - loaded).toBeLessThanOrEqual(2)
+})
 test('closed kline updates during cold bootstrap without waiting for the whole market', async ({ context, page }) => {
   await provider(context, { count: 600 })
   await context.addInitScript((config) => localStorage.setItem('vanta-scanner-v2', JSON.stringify({ config })), { ...analysisConfig, requestSpacingMs: 1 })

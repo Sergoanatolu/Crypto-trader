@@ -43,7 +43,7 @@ export function MarketList({ markets, selected, onSelect }: {
             onClick={() => onSelect(market.symbol)}>
             <span className="market-name"><strong>{market.symbol}</strong><small>{market.name}</small></span>
             <span className="market-data"><strong>{market.price == null ? '—' : formatPrice(market.price)}</strong>
-              <small className={market.change >= 0 ? 'positive' : 'negative'}>{market.change >= 0 ? '+' : ''}{market.change.toFixed(2)}%</small>
+              <small className={market.change >= 0 ? 'positive' : 'negative'}>{Number.isFinite(market.change) ? `${market.change >= 0 ? '+' : ''}${market.change.toFixed(2)}%` : '—'}</small>
             </span>
           </button>
           <button className="market-star" aria-pressed={starred.has(market.symbol)} aria-label={`Обране: ${market.symbol}`}

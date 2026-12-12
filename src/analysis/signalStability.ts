@@ -160,7 +160,8 @@ export class SignalStability {
   refreshTouches(record: SignalLock, bars: Bar[], atr: number[], cfg: AnalysisConfig) {
     const zone = record.boundary, latest = bars.at(-1), rules = record.touchRules
     if (!latest || !rules || zone.breakTime !== null || terminal(record.current.status) || !zone.touchHistory) return
-    const step = frameSeconds(zone.frame), decision = latest.time + step
+    if (zone.frame !== record.initial.frame) return
+    const step = frameSeconds(record.initial.frame), decision = latest.time + step
     if (decision <= record.cursor || bars[0].time > zone.anchorTime) return
     const sign = signOf(record.initial), width = (zone.high - zone.low) / 2
     const center = (time: number) => edgeAt(zone, record.initial.direction, time) - sign * width

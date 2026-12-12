@@ -5,12 +5,12 @@ export const radarReasons = [
   'not-approaching', 'impulse', 'limited-space', 'wide-spread', 'liquidity', 'readiness',
   'trend-cross-motion', 'contact-history', 'stale-contacts', 'wide-level', 'blocked-entry', 'early-obstacle', 'unknown-runway',
   'direction-swings', 'moving-away', 'stability-pending',
-  'touch-geometry',
+  'touch-geometry', 'weekly-history',
   'level-history', 'near-distance', 'market-noise', 'deep-pullback', 'strong-rejection', 'few-attacks',
 ] as const
 export type RadarReason = typeof radarReasons[number]
 export const requiredFilters = {
-  'Валідність рівня': ['invalid-level', 'stale-model', 'projection-expired', 'level-quality', 'quality-coverage', 'geometry', 'wide-level', 'touch-geometry', 'level-history'],
+  'Валідність рівня': ['invalid-level', 'stale-model', 'projection-expired', 'level-quality', 'quality-coverage', 'geometry', 'wide-level', 'touch-geometry', 'level-history', 'weekly-history'],
   'Спрямоване підтиснення': ['not-approaching', 'no-structure', 'direction-swings', 'moving-away', 'market-noise', 'strong-rejection', 'few-attacks'],
   'Зменшення відкатів': ['pullbacks-missing', 'pullbacks', 'deep-pullback'],
   'Незалежні дотики': ['touches', 'contact-history', 'stale-contacts'],

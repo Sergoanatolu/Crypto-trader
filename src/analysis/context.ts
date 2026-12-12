@@ -12,6 +12,8 @@ export function scenario(setup: Setup, levels: Zone[], cfg = contextConfig, entr
     if (zone.id === setup.level.id || ['INVALIDATED', 'FALSE_BREAKOUT'].includes(zone.status) || zone.geometricCross
       || zone.touches < 2 || zone.score < 35 || zone.kind !== (sign > 0 ? 'high' : 'low')
       || setup.updatedAt > (zone.projection?.until ?? Infinity)) return nearest
+    if (!zone.projection && !setup.level.projection && zone.originalKind === setup.level.originalKind
+      && Math.abs(zone.price - setup.level.price) <= Math.min(zone.high - zone.low, setup.level.high - setup.level.low) / 2) return nearest
     const price = edgeAt(zone, otherBoundary, setup.updatedAt)
     if (sign * (price - edge) <= 0 || nearest && sign * (price - nearest.price) >= 0) return nearest
     return { price, frame: zone.frame }

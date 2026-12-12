@@ -248,6 +248,7 @@ export class PreBreakoutMonitor {
     const score = clamp(factors.reduce((sum, factor) => sum + factor.contribution, 0) + (confirmation?.adjustment ?? 0))
     const coverage = Math.round(factors.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0))
     const structural = levelRejections(row, hunter, event.at / 1000, limits.freshContacts, limits.trendTouches, limits.widthATR)
+    if (row.weeklyRequired && !row.weeklyContext) structural.push('weekly-history')
     const compressionRejected: RadarReason[] = []
     const rejected: RadarReason[] = [...structural]
     if (row.quoteVolume < hunter.minVolume || !Number.isFinite(row.quoteVolume)) rejected.push('turnover')
@@ -271,7 +272,7 @@ export class PreBreakoutMonitor {
     if (!hasDirectionalSwings(shape, row.direction, d.atr, row.tickSize)) compressionRejected.push('direction-swings')
     const immediateChange = prior && prior.at < event.at && event.at - prior.at <= policy.ttlMs
       ? boundaryDistance(row, prior.price, prior.at).distanceATR - d.distanceATR : null
-    if (Math.min(liveChange ?? 0, immediateChange ?? 0) < -limits.retreatATR) compressionRejected.push('moving-away')
+    if (Math.min(liveChange ?? 0, immediateChange ?? 0, row.weeklyContext?.finalApproachATR ?? 0) < -limits.retreatATR) compressionRejected.push('moving-away')
     const timing: RadarReason[] = []
     if (liveChange !== null && liveChange > limits.maxApproachATR) timing.push('impulse')
     rejected.push(...compressionRejected)

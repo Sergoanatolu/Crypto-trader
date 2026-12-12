@@ -2,6 +2,7 @@ import { parseKline } from './analysis/runtime.ts'
 import { frameSeconds } from './analysis/config.ts'
 import type { Bar } from './levels.ts'
 import { dayStart, findLevels } from './levels.ts'
+import { closeAt, structureFromSeries } from './analysis/weeklyStructure.ts'
 
 export async function fetchHuntLevels(symbol: string, signal: AbortSignal, loader = fetchBars) {
   const cutoff = dayStart()
@@ -30,6 +31,26 @@ export async function fetchBars(symbol: string, frame: string, signal: AbortSign
   const rows: unknown = await response.json()
   if (!Array.isArray(rows)) throw new Error('Invalid candles')
   return rows.map(parseKline)
+}
+
+export async function fetchChartStructure(symbol: string, hours: number, signal: AbortSignal, tickSize?: number) {
+  const at = Math.floor(Date.now() / 1000)
+  const series: Record<string, Bar[]> = {}
+  for (const frame of ['15m', '1H', '4H']) {
+    const step = frameSeconds(frame), end = closeAt(at, step), from = end - Math.floor(hours * 3600 / step) * step
+    let cursor = end
+    const parts: Bar[][] = []
+    while (cursor > from) {
+      const limit = Math.min(499, Math.ceil((cursor - from) / step))
+      const batch = await fetchBars(symbol, frame, signal, cursor * 1000 - 1, limit)
+      if (!batch.length || batch[0].time >= cursor) break
+      parts.unshift(batch)
+      cursor = batch[0].time
+      if (batch.length < limit) break
+    }
+    series[frame] = parts.flat()
+  }
+  return structureFromSeries(series, at, tickSize, undefined, hours)
 }
 
 export async function fetchHistoricalContext(symbol: string, frame: string, bars: Bar[], contexts: string[], warmup: number, signal: AbortSignal) {

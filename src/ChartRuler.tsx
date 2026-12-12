@@ -97,9 +97,6 @@ export function ChartRuler({ api, shell, container }: {
       begin(hover, null)
     }
     const keyUp = (event: KeyboardEvent) => { if (event.key === 'Shift' && gesture.current?.pointerId === null) finish() }
-    const onRangeChange = () => { if (api.active()) clear() }
-    const scale = api.chart.timeScale()
-    scale.subscribeVisibleLogicalRangeChange(onRangeChange)
     const resize = new ResizeObserver(clear)
     resize.observe(plot)
     host.addEventListener('pointerdown', start, true)
@@ -115,7 +112,6 @@ export function ChartRuler({ api, shell, container }: {
     return () => {
       finish()
       resize.disconnect()
-      if (api.active()) scale.unsubscribeVisibleLogicalRangeChange(onRangeChange)
       host.removeEventListener('pointerdown', start, true)
       host.removeEventListener('pointermove', move, true)
       host.removeEventListener('pointerup', release, true)

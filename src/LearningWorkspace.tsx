@@ -45,7 +45,7 @@ export function LearningWorkspace({ markets, symbol, row, children }: {
   const [active, setActive] = useState<Model>(), [unfinished, setUnfinished] = useState(false)
   const [paper, setPaper] = useState<ReturnType<typeof batchPaper>>(), [paperPolicy, setPaperPolicy] = useState(paperDefaults)
   const [paperLive, setPaperLive] = useState(false)
-  const [errors, setErrors] = useState<string[]>([]), [days, setDays] = useState(7), [limit, setLimit] = useState(4), [budget, setBudget] = useState(512)
+  const [errors, setErrors] = useState<string[]>([]), [days, setDays] = useState(30), [limit, setLimit] = useState(4), [budget, setBudget] = useState(512)
   const [modelChoice, setModelChoice] = useState('')
   const send = (event: Command) => worker.current?.postMessage(event)
   useEffect(() => {
@@ -132,7 +132,7 @@ export function LearningWorkspace({ markets, symbol, row, children }: {
       {stage.busy && <progress value={stage.progress} max={1} aria-label="Прогрес навчання" />}
       <div className="learning-controls">
         <label>Пар (0 · усі {markets.length}) <input type="number" min="0" max={markets.length} value={limit} onChange={(e) => setLimit(Number(e.target.value))} /></label>
-        <label>Днів <input type="number" min="2" max="90" value={days} onChange={(e) => setDays(Number(e.target.value))} /></label>
+        <label>Днів <input type="number" min="2" max="180" value={days} onChange={(e) => setDays(Number(e.target.value))} /></label>
         <label>Бюджет, МіБ <input type="number" min="64" max="4096" value={budget} onChange={(e) => setBudget(Number(e.target.value))} /></label>
       </div>
       <div className="learning-buttons">

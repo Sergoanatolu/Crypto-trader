@@ -16,6 +16,8 @@ import { atrSeries, confirmedPivots } from './math.ts'
 import { compressionContext, detectCompression, hasDirectionalSwings } from './formations.ts'
 import { touchATRSeries } from './touches.ts'
 import { levelRejections } from './qualityControl.ts'
+import { runWeeklyHistory, type HistoryCoverage } from './weeklyHistory.ts'
+import { structureWindows, type StructureWindows, type WeeklyStructure } from './weeklyStructure.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
@@ -24,6 +26,7 @@ export type ScanCommand = {
   config: AnalysisConfig
   hunter?: HunterPolicy
   radar?: RadarPolicy
+  structureWindows?: StructureWindows
   watched?: string[]
   journal?: { events: SignalEvent[]; snapshots: SignalSnapshot[]; outcomes: SignalOutcome[]; radar?: RadarRecord[]; stability?: SignalLock[] }
 }
@@ -58,7 +61,14 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const signalAges = new Map<string, { status: string; time: number; first: number }>()
   const jobs = markets.flatMap((market) => frames.map((frame) => ({ market, frame, key: `${market.symbol}:${frame}` })))
   const lookup = new Map(jobs.map((job) => [job.key, job])), favorites = new Set(command.favorites)
-  const keys = [...new Set([[...frames].sort((a, b) => frameSeconds(a) - frameSeconds(b)).flatMap((frame) => markets.map((m) => `${m.symbol}:${frame}`)), jobs.flatMap((j) => priorityContext(j.frame) ? [`${j.market.symbol}:${priorityContext(j.frame)}`] : [])].flat())]
+  const windows = command.structureWindows
+  const weekly = new Map<string, WeeklyStructure>(), minuteUpdates = new Map<string, Bar[]>()
+  let historyCoverage: HistoryCoverage | undefined
+  const keys = [...new Set([
+    ...(windows ? markets.map(({ symbol }) => `${symbol}:1m`) : []),
+    ...[...frames].sort((a, b) => frameSeconds(a) - frameSeconds(b)).flatMap((frame) => markets.map((m) => `${m.symbol}:${frame}`)),
+    ...jobs.flatMap((j) => priorityContext(j.frame) ? [`${j.market.symbol}:${priorityContext(j.frame)}`] : []),
+  ])]
   let reserved = 0, cooldown = 0, requests = 0, failures = 0, computeMs = 0, cycle = 0, completed = 0, connection = { connected: 0, total: 0, streams: 0, at: 0 }
   const started = Date.now(), coverage = new Map<string, number>()
   let activeHTTP = 0, dirtyBusy = false, processingLagMs = 0
@@ -342,6 +352,13 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       return
     }
     const [symbol, frame] = key.split(':')
+    if (windows && frame === '1m') {
+      const pending = minuteUpdates.get(symbol) ?? []
+      pending.push(bar)
+      if (pending.length > 60) pending.shift()
+      minuteUpdates.set(symbol, pending)
+    }
+    if (!cache.has(key) && !lookup.has(key)) return
     closedAt.set(key, Date.now())
     const existing = cache.get(key)
     if (!existing) return
@@ -353,22 +370,15 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
     for (const lower of frames) if (contextFrames(lower).includes(frame)) dirty.add(`${symbol}:${lower}`)
   }, (state) => { for (const key of state.repairKeys ?? []) if (cache.has(key)) markRepair(key); connection = state; publish({ type: 'connection', ...state }) })
   streams.start()
-  const load = (symbol: string, frame: string): Promise<Bar[]> => {
-    const key = `${symbol}:${frame}`, existing = cache.get(key), at = Date.now(), seconds = frameSeconds(frame)
-    const healthy = existing && existing.bars.at(-1)!.time >= Math.floor(at / (seconds * 1000)) * seconds - seconds && at - (streams.receivedAt.get(key) ?? 0) < 30000
-    if (existing && !repair.has(key) && (healthy || Math.floor(existing.at / (seconds * 1000)) === Math.floor(at / (seconds * 1000)))) return Promise.resolve(existing.bars)
-    const active = inflight.get(key); if (active) return active
-    const task = (async () => {
-      while (activeHTTP >= runtimeConfig.concurrency) await wait(10, signal)
-      signal.throwIfAborted(); activeHTTP++
-      try {
+  const request = async (query: string): Promise<Bar[]> => {
+    while (activeHTTP >= runtimeConfig.concurrency) await wait(10, signal)
+    signal.throwIfAborted(); activeHTTP++
+    try {
       const slot = Math.max(Date.now(), reserved + cfg.requestSpacingMs, cooldown); reserved = slot
       await wait(Math.max(0, slot - Date.now()), signal)
-      if (Date.now() < cooldown) await wait(cooldown - Date.now(), signal)
-      const missing = existing && !repair.has(key) ? Math.ceil((Date.now() / 1000 - existing.bars.at(-1)!.time) / seconds) + 2 : cfg.history
+      while (Date.now() < cooldown) await wait(cooldown - Date.now(), signal)
       requests++
-      const requestedAt = Date.now()
-      const response = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${frame.toLowerCase()}&limit=${Math.min(499, Math.max(3, missing))}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
+      const response = await fetch(`https://fapi.binance.com/fapi/v1/klines?${query}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
       const weight = Number(response.headers.get('X-MBX-USED-WEIGHT-1M'))
       if (weight >= 1800) { cooldown = Math.max(cooldown, Math.ceil(Date.now() / 60000) * 60000 + 1000); publish({ type: 'cooldown', until: cooldown }) }
       if ([429, 418].includes(response.status)) {
@@ -377,17 +387,44 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         publish({ type: 'cooldown', until: cooldown }); throw new Error(`Binance ${response.status}; cooldown`)
       }
       if (!response.ok) throw new Error(`Binance HTTP ${response.status}`)
-      const raw: unknown = await response.json(); if (!Array.isArray(raw) || !raw.length) throw new Error('Empty OHLCV')
+      const raw: unknown = await response.json()
+      if (!Array.isArray(raw)) throw new Error('Invalid OHLCV response')
+      return raw.map(parseKline)
+    } finally { activeHTTP-- }
+  }
+  if (windows) void runWeeklyHistory([...markets].sort((a, b) => Number(favorites.has(b.symbol)) - Number(favorites.has(a.symbol))
+    || b.quoteVolume - a.quoteVolume), cfg, windows.historyHours, signal, (symbol, from, end) =>
+    request(`symbol=${symbol}&interval=1m&startTime=${from * 1000}&endTime=${end * 1000 - 1}&limit=${(end - from) / 60}`),
+  (symbol) => {
+    const pending = minuteUpdates.get(symbol) ?? []
+    minuteUpdates.delete(symbol)
+    const recent = cache.get(`${symbol}:1m`)?.bars ?? []
+    return [...recent, ...pending]
+  }, (symbol, snapshot) => {
+    const previous = weekly.get(symbol)
+    if (snapshot) weekly.set(symbol, snapshot)
+    else weekly.delete(symbol)
+    if (snapshot?.at !== previous?.at) for (const frame of frames) dirty.add(`${symbol}:${frame}`)
+  }, (state) => { historyCoverage = state }).catch((error) => {
+    if (!signal.aborted) publish({ type: 'error', message: `IndexedDB: ${String(error)}` })
+  })
+  const load = (symbol: string, frame: string): Promise<Bar[]> => {
+    const key = `${symbol}:${frame}`, existing = cache.get(key), at = Date.now(), seconds = frameSeconds(frame)
+    const healthy = existing && existing.bars.at(-1)!.time >= Math.floor(at / (seconds * 1000)) * seconds - seconds && at - (streams.receivedAt.get(key) ?? 0) < 30000
+    if (existing && !repair.has(key) && (healthy || Math.floor(existing.at / (seconds * 1000)) === Math.floor(at / (seconds * 1000)))) return Promise.resolve(existing.bars)
+    const active = inflight.get(key); if (active) return active
+    const task = (async () => {
+      const missing = existing && !repair.has(key) ? Math.ceil((Date.now() / 1000 - existing.bars.at(-1)!.time) / seconds) + 2 : cfg.history
+      const requestedAt = Date.now()
+      const parsed = await request(`symbol=${symbol}&interval=${frame.toLowerCase()}&limit=${Math.min(499, Math.max(3, missing))}`)
       // A closed delta can arrive while REST is in flight. Keep the later observation.
       const latest = cache.get(key)
-      const parsed = raw.map(parseKline)
       const incoming = parsed.filter((bar) => (bar.time + seconds) * 1000 <= requestedAt)
       if (!incoming.length && !existing) throw new Error('No closed OHLCV')
       const merged = mergeBars(existing?.bars ?? [], latest !== existing ? mergeBars(incoming, latest?.bars.slice(-1) ?? [], frame, cfg.history).bars : incoming, frame, cfg.history)
       if (merged.gap) throw new Error('OHLCV gaps remain after repair')
       cache.set(key, { bars: merged.bars, at: Date.now() }); repair.delete(key)
       return merged.bars
-      } finally { activeHTTP-- }
     })().finally(() => inflight.delete(key))
     inflight.set(key, task); return task
   }
@@ -401,7 +438,8 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         return value && !repair.has(contextKey) ? [{ frame: tf, bars: value.bars }] : []
       })
       const fingerprint = (b?: Bar) => b ? `${b.time}:${b.open}:${b.high}:${b.low}:${b.close}:${b.volume}` : ''
-      const signature = `${fingerprint(bars.at(-1))}:${higherSeries.map((series) => fingerprint(series.bars.at(-1))).join(':')}:${bars[0]?.time}`
+      const history = weekly.get(market.symbol)
+      const signature = `${fingerprint(bars.at(-1))}:${higherSeries.map((series) => fingerprint(series.bars.at(-1))).join(':')}:${bars[0]?.time}:${history?.at ?? ''}`
       const cached = reports.get(key), at = performance.now()
       const received = closedAt.get(key)
       if (received !== undefined) {
@@ -419,7 +457,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       const reusable = cached?.signature === signature
       const report = reusable ? cached.report : analyzeMarket({
         symbol: market.symbol, frame, bars, higherSeries, tickSize: market.tickSize, hunterPolicy: policy,
-        earlyTracking: true, tickBuffer: radarPolicy.tickBuffer,
+        earlyTracking: true, tickBuffer: radarPolicy.tickBuffer, weekly: history, structureWindows: windows ?? structureWindows,
       }, cfg)
       computeMs += performance.now() - at
       if (!report.issues.length && current) coverage.set(key, freshUntil)
@@ -437,7 +475,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const row: ScanRow = { ...enriched, status, firstCrossAt: monitor.crossingAt(enriched),
           confirmationScore: status === 'LATE' ? undefined : enriched.confirmationScore,
           confirmationFactors: status === 'LATE' ? undefined : enriched.confirmationFactors,
-          hunterPolicy: policy, tickSize: market.tickSize, takerImbalance: report.takerImbalance,
+          hunterPolicy: policy, tickSize: market.tickSize, takerImbalance: report.takerImbalance, weeklyRequired: Boolean(windows),
           quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt,
           firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
           signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
@@ -629,7 +667,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       coveredPairs: ready.size, staleModels, totalPairs: markets.length, streamConnected: connection.connected,
       streamTotal: connection.total, cacheEntries: cache.size, processingLagMs, activeHTTP, bootstrapMs, closedUpdates, contextReady, watchCount: watchlist.size, hotCount: hotSymbols.size, hotLagP95: live[Math.floor(live.length * 0.95)],
       lagP50: sorted[Math.floor(sorted.length * 0.5)], lagP95: sorted[Math.floor(sorted.length * 0.95)], queue: dirty.size,
-      radarDiagnostics: diagnostics, radarTiming: { transport: percentiles(transport), processing: percentiles(processing), count: timing.length,
+      radarDiagnostics: diagnostics, historyCoverage, radarTiming: { transport: percentiles(transport), processing: percentiles(processing), count: timing.length,
         skew: transport.filter((ms) => ms < 0).length } })
   }
   const drain = setInterval(() => {
