@@ -1,0 +1,224 @@
+{
+  "source": "Binance futures public OHLCV",
+  "cutoff": "2026-12-12T14:19:00.000Z",
+  "days": 9,
+  "qualityCounts": {
+    "weak:rebound": 356,
+    "weak:false-breakout": 188,
+    "weak:uncertain": 28,
+    "weak:missed": 48,
+    "weak:invalidated": 3,
+    "valid:rebound": 3,
+    "valid:false-breakout": 2
+  },
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "XRPUSDT"
+  ],
+  "examples": 628,
+  "profile": {
+    "count": 628,
+    "crossing": 0.42356687898089174,
+    "success": 0.18045112781954886,
+    "falseBreak": 0.7142857142857143,
+    "rebound": 0.571656050955414,
+    "moveATR": 1.8378613543919669,
+    "adverseATR": 1.7196013302628457,
+    "lead": 12,
+    "volatility": 0.4871347094960949,
+    "correlation": 0.8564995602643037,
+    "pullback": -0.08122742259319378,
+    "directions": [
+      {
+        "key": "SHORT",
+        "count": 322,
+        "successful": 23
+      },
+      {
+        "key": "LONG",
+        "count": 306,
+        "successful": 25
+      }
+    ],
+    "frames": [
+      {
+        "key": "5m",
+        "count": 439,
+        "successful": 39
+      },
+      {
+        "key": "15m",
+        "count": 189,
+        "successful": 9
+      }
+    ],
+    "boundaries": [
+      {
+        "key": "trend",
+        "count": 380,
+        "successful": 31
+      },
+      {
+        "key": "horizontal",
+        "count": 211,
+        "successful": 15
+      },
+      {
+        "key": "range",
+        "count": 37,
+        "successful": 2
+      }
+    ],
+    "hours": [
+      {
+        "key": "7",
+        "count": 43,
+        "successful": 8
+      },
+      {
+        "key": "6",
+        "count": 33,
+        "successful": 0
+      },
+      {
+        "key": "22",
+        "count": 33,
+        "successful": 5
+      },
+      {
+        "key": "10",
+        "count": 32,
+        "successful": 4
+      },
+      {
+        "key": "5",
+        "count": 31,
+        "successful": 3
+      },
+      {
+        "key": "1",
+        "count": 30,
+        "successful": 3
+      },
+      {
+        "key": "2",
+        "count": 30,
+        "successful": 1
+      },
+      {
+        "key": "8",
+        "count": 30,
+        "successful": 3
+      },
+      {
+        "key": "11",
+        "count": 30,
+        "successful": 0
+      },
+      {
+        "key": "23",
+        "count": 30,
+        "successful": 2
+      },
+      {
+        "key": "20",
+        "count": 28,
+        "successful": 0
+      },
+      {
+        "key": "17",
+        "count": 27,
+        "successful": 3
+      },
+      {
+        "key": "4",
+        "count": 26,
+        "successful": 1
+      },
+      {
+        "key": "12",
+        "count": 26,
+        "successful": 4
+      },
+      {
+        "key": "18",
+        "count": 26,
+        "successful": 1
+      },
+      {
+        "key": "9",
+        "count": 25,
+        "successful": 1
+      },
+      {
+        "key": "21",
+        "count": 23,
+        "successful": 0
+      },
+      {
+        "key": "14",
+        "count": 22,
+        "successful": 4
+      },
+      {
+        "key": "3",
+        "count": 22,
+        "successful": 0
+      },
+      {
+        "key": "19",
+        "count": 21,
+        "successful": 1
+      },
+      {
+        "key": "16",
+        "count": 17,
+        "successful": 0
+      },
+      {
+        "key": "15",
+        "count": 16,
+        "successful": 3
+      },
+      {
+        "key": "13",
+        "count": 14,
+        "successful": 1
+      },
+      {
+        "key": "0",
+        "count": 13,
+        "successful": 0
+      }
+    ]
+  },
+  "algorithms": {},
+  "evaluation": {
+    "id": "v7-qc-mxki4lkb",
+    "dataVersion": 2,
+    "trainedAt": 1797085198379,
+    "metrics": {},
+    "baseline": {},
+    "approved": false,
+    "baselineBrier": null,
+    "seenBrier": null,
+    "unseenBrier": null,
+    "testStart": 1796925660,
+    "training": 143,
+    "validation": 48,
+    "testing": 86,
+    "unseen": [
+      "SOLUSDT"
+    ],
+    "walkForward": [],
+    "comparison": [],
+    "strict": {
+      "count": 0,
+      "precision": null,
+      "recall": null,
+      "lead": null
+    }
+  }
+}

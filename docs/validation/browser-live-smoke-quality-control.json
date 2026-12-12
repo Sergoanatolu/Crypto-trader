@@ -1,0 +1,443 @@
+{
+  "javascriptErrors": [],
+  "pairs": 522,
+  "firstCoveredMs": 852,
+  "baseCycleMs": 56265,
+  "radarFilters": {
+    "total": 17738,
+    "near": 40,
+    "passed": 0,
+    "rejected": 17738,
+    "reasons": [
+      {
+        "reason": "no-quote",
+        "all": 30,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "stale-model",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "stale-quote",
+        "all": 253,
+        "near": 10,
+        "only": 10
+      },
+      {
+        "reason": "invalid-level",
+        "all": 9683,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "stream-gap",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "projection-expired",
+        "all": 452,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "already-crossed",
+        "all": 1042,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "prior-impulse",
+        "all": 27,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "wrong-side",
+        "all": 3,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "out-of-range",
+        "all": 960,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "turnover",
+        "all": 588,
+        "near": 27,
+        "only": 0
+      },
+      {
+        "reason": "touches",
+        "all": 5632,
+        "near": 22,
+        "only": 0
+      },
+      {
+        "reason": "level-quality",
+        "all": 634,
+        "near": 26,
+        "only": 0
+      },
+      {
+        "reason": "quality-coverage",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "geometry",
+        "all": 186,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "pullbacks-missing",
+        "all": 599,
+        "near": 16,
+        "only": 0
+      },
+      {
+        "reason": "pullbacks",
+        "all": 131,
+        "near": 11,
+        "only": 0
+      },
+      {
+        "reason": "no-structure",
+        "all": 740,
+        "near": 27,
+        "only": 0
+      },
+      {
+        "reason": "volatility-missing",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "expanding-volatility",
+        "all": 449,
+        "near": 13,
+        "only": 0
+      },
+      {
+        "reason": "not-approaching",
+        "all": 541,
+        "near": 24,
+        "only": 0
+      },
+      {
+        "reason": "impulse",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "limited-space",
+        "all": 335,
+        "near": 18,
+        "only": 0
+      },
+      {
+        "reason": "wide-spread",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "liquidity",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "readiness",
+        "all": 758,
+        "near": 30,
+        "only": 0
+      },
+      {
+        "reason": "trend-cross-motion",
+        "all": 9,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "contact-history",
+        "all": 1128,
+        "near": 22,
+        "only": 0
+      },
+      {
+        "reason": "stale-contacts",
+        "all": 923,
+        "near": 2,
+        "only": 0
+      },
+      {
+        "reason": "wide-level",
+        "all": 14,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "blocked-entry",
+        "all": 18,
+        "near": 3,
+        "only": 0
+      },
+      {
+        "reason": "early-obstacle",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "unknown-runway",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "direction-swings",
+        "all": 679,
+        "near": 29,
+        "only": 0
+      },
+      {
+        "reason": "moving-away",
+        "all": 237,
+        "near": 9,
+        "only": 0
+      },
+      {
+        "reason": "stability-pending",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "touch-geometry",
+        "all": 101,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "level-history",
+        "all": 0,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "near-distance",
+        "all": 723,
+        "near": 14,
+        "only": 0
+      },
+      {
+        "reason": "market-noise",
+        "all": 493,
+        "near": 17,
+        "only": 0
+      },
+      {
+        "reason": "deep-pullback",
+        "all": 352,
+        "near": 26,
+        "only": 0
+      },
+      {
+        "reason": "strong-rejection",
+        "all": 10,
+        "near": 0,
+        "only": 0
+      },
+      {
+        "reason": "few-attacks",
+        "all": 423,
+        "near": 2,
+        "only": 0
+      }
+    ],
+    "funnel": {
+      "found": 17738,
+      "valid": 908,
+      "rejected": 16830,
+      "near": 0,
+      "compression": 0,
+      "invalidated": 9674,
+      "early": 0
+    },
+    "stages": {
+      "level": [
+        [
+          "geometry",
+          186
+        ],
+        [
+          "touches",
+          5728
+        ],
+        [
+          "invalid-level",
+          9683
+        ],
+        [
+          "stale-contacts",
+          999
+        ],
+        [
+          "projection-expired",
+          452
+        ],
+        [
+          "contact-history",
+          1224
+        ],
+        [
+          "level-quality",
+          669
+        ],
+        [
+          "touch-geometry",
+          101
+        ],
+        [
+          "wide-level",
+          16
+        ]
+      ],
+      "near": [
+        [
+          "already-crossed",
+          535
+        ],
+        [
+          "prior-impulse",
+          8
+        ],
+        [
+          "deep-pullback",
+          66
+        ],
+        [
+          "near-distance",
+          78
+        ],
+        [
+          "market-noise",
+          70
+        ],
+        [
+          "moving-away",
+          35
+        ],
+        [
+          "not-approaching",
+          74
+        ],
+        [
+          "out-of-range",
+          235
+        ],
+        [
+          "stale-quote",
+          41
+        ],
+        [
+          "wrong-side",
+          2
+        ],
+        [
+          "no-quote",
+          2
+        ],
+        [
+          "strong-rejection",
+          2
+        ]
+      ],
+      "compression": [],
+      "radar": []
+    },
+    "legacyProximity": {
+      "count": 501,
+      "blocked": 501,
+      "reasons": [
+        [
+          "near-distance",
+          466
+        ],
+        [
+          "not-approaching",
+          378
+        ],
+        [
+          "contact-history",
+          371
+        ],
+        [
+          "market-noise",
+          356
+        ],
+        [
+          "deep-pullback",
+          312
+        ],
+        [
+          "stale-contacts",
+          201
+        ],
+        [
+          "few-attacks",
+          193
+        ],
+        [
+          "moving-away",
+          162
+        ],
+        [
+          "strong-rejection",
+          10
+        ],
+        [
+          "wrong-side",
+          3
+        ],
+        [
+          "wide-level",
+          2
+        ]
+      ]
+    }
+  },
+  "status": "522/522 · помилок 0",
+  "diagnostics": {
+    "qualifiedNear": "0",
+    "qualifiedEarly": "0",
+    "duplicates": "0",
+    "processingLag": "0",
+    "queue": "0",
+    "closedUpdates": "0",
+    "contextReady": "false",
+    "watchCount": "445",
+    "hotCount": "114",
+    "wsConnected": "7",
+    "wsTotal": "7",
+    "restRequests": "522",
+    "hotLagP95": "123",
+    "bootstrapMs": "56021"
+  },
+  "modes": "Біля рівня 0\nРадар пробоїв 0\nПробої 53\nРетести 10",
+  "manualMarketSelection": true,
+  "observedAt": "2026-12-12T14:21:56.037Z"
+}

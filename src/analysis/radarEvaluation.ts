@@ -168,7 +168,10 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
         if (result && at >= firstEligible && at < through) {
           const bucket = diagnostics[version][Number(at >= splitAt())]
           const choice: RadarDecision = { id, at, inWindow: Boolean(result.observation.inWindow), reasons: beforeActivation.has(id)
-            ? result.observation.rejected.map((reason) => reason === 'stream-gap' ? 'prior-impulse' : reason) : result.observation.rejected }
+            ? result.observation.rejected.map((reason) => reason === 'stream-gap' ? 'prior-impulse' : reason) : result.observation.rejected,
+            levelValid: result.observation.levelRejected?.length === 0,
+            nearReasons: result.observation.nearRejected?.map((reason) => beforeActivation.has(id) && reason === 'stream-gap' ? 'prior-impulse' : reason),
+            compressionReasons: result.observation.compressionRejected, legacyNear: result.observation.legacyNear }
           const old = bucket.get(id)
           if (betterDecision(choice, old)) bucket.set(id, choice)
           if (version === 0) {

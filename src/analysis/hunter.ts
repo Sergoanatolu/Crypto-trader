@@ -12,6 +12,7 @@ export const hunterDefaults = {
   minVolume: 10000000, minTouches: 3, distancePct: 0.3, levelScore: 75,
   compression: 80, rangeScore: 70, readiness: 80, rvol: 1.5, freeSpace: 1,
   falseBars: 12, activeBars: 25, minTrendGeometry: 45, minNearQuality: 35,
+  minHistoryBars: 6,
   confirmations: 2, bufferATR: 0.1,
   frames: ['5m'], higherFrames: ['15m', '1H', '4H'],
 }
@@ -30,7 +31,7 @@ export function decodeHunter(input: unknown): HunterPolicy {
     } else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
       const maximum = key === 'minVolume' ? 1e11 : 100
       result[key] = Math.min(maximum, value)
-      if (['minTouches', 'falseBars', 'activeBars', 'confirmations'].includes(key)) result[key] = Math.max(1, Math.floor(result[key]))
+      if (['minTouches', 'falseBars', 'activeBars', 'confirmations', 'minHistoryBars'].includes(key)) result[key] = Math.max(1, Math.floor(result[key]))
     }
   }
   return result
@@ -155,8 +156,7 @@ export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
     if (row.status === 'PRE_BREAKOUT' || row.status === 'IMMINENT') {
       return row.radar.stage === row.status && beforeBoundaryCenter(row, price, now / 1000) ? 'READY' : null
     }
-    return 'NEAR LEVEL'
+    return row.radar.nearEligible === true && beforeBoundaryCenter(row, price, now / 1000) ? 'NEAR LEVEL' : null
   }
-  if (!isPreBreakout(row) || outside || row.level.distancePct > policy.distancePct) return null
-  return 'NEAR LEVEL'
+  return null
 }

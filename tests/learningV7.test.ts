@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { shelfPressure, hasDirectionalSwings } from '../src/analysis/formations.ts'
 import type { Pivot, Zone } from '../src/analysis/types.ts'
 import { labelPattern, type Example, type Pattern } from '../src/learning/patterns.ts'
-import { embargo, metrics, splitExamples } from '../src/learning/model.ts'
+import { embargo, metrics, outcome, splitExamples } from '../src/learning/model.ts'
 import { similar, simulateTrade, paperDefaults } from '../src/learning/research.ts'
 import type { Bar } from '../src/levels.ts'
 
@@ -39,6 +39,17 @@ test('outcomes use a full causal 1m window and stop takes priority inside ambigu
   assert.equal(example.outcomes[1].success, null)
   assert.equal(labelPattern(pattern, bars.slice(1)), undefined)
   assert.equal(labelPattern(pattern, bars.map((bar, i) => i === 4 ? { ...bar, time: bar.time + 1 } : bar)), undefined)
+})
+
+test('weak crossings stay in the archive but cannot become positive training labels', () => {
+  const weak = { ...pattern, quality: { validity: 'weak' as const, reasons: ['contact-history' as const] }, screenReady: false }
+  const crossing = labelPattern(weak, minutes([100.5, 102.5]))!
+  assert.equal(crossing.result, 'missed')
+  assert.equal(outcome(crossing, '10'), null)
+  assert.equal(outcome(labelPattern(weak, minutes())!, '10'), 0)
+  const valid = labelPattern({ ...pattern, quality: { validity: 'valid', reasons: [] } }, minutes([100.5, 102.5]))!
+  assert.equal(outcome(valid, '10'), 1)
+  assert.equal(outcome(labelPattern(pattern, minutes([100.5]))!, '10'), null)
 })
 
 test('validation purges overlaps and withholds complete markets', () => {

@@ -3,7 +3,7 @@ import { analysisConfig, frameSeconds } from '../analysis/config.ts'
 import { alignedContext, cvdSeries } from '../analysis/context.ts'
 import { beforeBoundaryCenter, edgeAt, hunterDefaults, isPreBreakout } from '../analysis/hunter.ts'
 import { crossedInBars, episodeId, isWarning, PreBreakoutMonitor, priorImpulse, radarDefaults } from '../analysis/preBreakout.ts'
-import { hasDirectionalSwings } from '../analysis/formations.ts'
+import type { RadarReason } from '../analysis/radarDiagnostics.ts'
 import type { Setup } from '../analysis/types.ts'
 import type { Bar } from '../levels.ts'
 
@@ -19,10 +19,12 @@ export type MarketInputs = { btcCorrelation?: number | null; btcStrength?: numbe
 export type Pattern = {
   id: string; symbol: string; frame: string; at: number; direction: Setup['direction']; boundary: string; features: Features
   edge: number; atr: number; entry: number; stop: number; invalidation: number; screenReady: boolean; geometry: Setup['level']
+  quality?: { validity: 'valid' | 'weak'; reasons: RadarReason[] }
 }
 export type Outcome = { cross: number | null; confirmed: boolean; success: number | null; falseBreak: number | null;
   invalidated: number | null; rebound: number | null; mfe: number; mae: number; closingR: number }
-export type Example = Pattern & { outcomes: Outcome[]; bars: Bar[]; context?: Bar[] }
+export type Example = Pattern & { outcomes: Outcome[]; bars: Bar[]; context?: Bar[];
+  result?: 'successful' | 'false-breakout' | 'rebound' | 'missed' | 'uncertain' | 'consolidation' | 'invalidated' }
 export type Series = { symbol: string; frame: string; bars: Bar[]; gaps: number }
 
 const safe = (n: number | null | undefined) => n != null && Number.isFinite(n) ? n : null
@@ -83,7 +85,11 @@ export function labelPattern(pattern: Pattern, bars: Bar[]): Example | undefined
     if (horizons.some((h) => h === minute)) outcomes.push({ cross, confirmed, success, falseBreak, invalidated, rebound, mfe, mae,
       closingR: (bar.close - pattern.entry) * sign / atr })
   }
-  return { ...pattern, outcomes, bars }
+  const followThrough = outcomes.at(-1)!
+  const result = followThrough.success !== null ? pattern.screenReady ? 'successful' : 'missed'
+    : followThrough.falseBreak !== null ? 'false-breakout' : followThrough.cross !== null ? 'uncertain'
+      : followThrough.rebound !== null ? 'rebound' : followThrough.invalidated !== null ? 'invalidated' : 'consolidation'
+  return { ...pattern, outcomes, bars, result }
 }
 
 export function upperBound(bars: Bar[], time: number) {
@@ -122,9 +128,8 @@ export function* learnPatterns(symbol: string, series: Record<string, Bar[]>, bt
       const batch: Example[] = []
       for (const row of [...report.setups].sort((a, b) => Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal'))) {
         const id = episodeId(row), atr = row.price * row.volatilityPct / 100
-        if (seen.has(id) || !isPreBreakout(row) || row.level.geometricCross || row.level.touches < 2 || row.levelScore < hunterDefaults.minNearQuality
+        if (!isPreBreakout(row) || row.level.geometricCross || row.level.touches < 2
           || !beforeBoundaryCenter(row, current.close, at) || Math.abs(edgeAt(row.level, row.direction, at) - current.close) > 1.5 * atr
-          || row.boundaryType === 'trend' && !hasDirectionalSwings(row.structure, row.direction, atr, tickSize)
           || crossedInBars(row, bars, step) || priorImpulse(row, bars, step)
           || crossedInBars(row, minutes.slice(upperBound(minutes, row.level.createdAt), index), 60)) continue
         if (batch.some((other) => other.direction === row.direction && Math.abs(other.edge - edgeAt(row.level, row.direction, at)) < 0.2 * atr)) continue
@@ -134,10 +139,15 @@ export function* learnPatterns(symbol: string, series: Record<string, Bar[]>, bt
         const first = { symbol, at: cutoff * 1000, price: previous.close, source: 'replay' as const }
         const second = { symbol, at: at * 1000, price: current.close, source: 'replay' as const }
         monitor.observe(scannerRow, first, undefined, first.at, hunterDefaults, radarDefaults)
-        const stage = monitor.observe(scannerRow, second, first, second.at, hunterDefaults, radarDefaults)?.observation.stage
+        const observed = monitor.observe(scannerRow, second, first, second.at, hunterDefaults, radarDefaults)?.observation
+        if (!observed || observed.crossedAt !== undefined) continue
+        const reasons = observed.nearRejected ?? ['invalid-level' as const]
+        const validity = reasons.length ? 'weak' : 'valid'
+        const qualityId = `${id}:quality:${validity}`
+        if (seen.has(qualityId)) continue
         const pattern = makePattern(row, at, current.close, market)
-        const item = labelPattern({ ...pattern, screenReady: Boolean(stage && isWarning(stage)) }, future)
-        if (item) { seen.add(id); batch.push({ ...item, context: bars.slice(-32) }) }
+        const item = labelPattern({ ...pattern, id: qualityId, quality: { validity, reasons }, screenReady: isWarning(observed.stage) }, future)
+        if (item) { seen.add(qualityId); batch.push({ ...item, context: bars.slice(-32) }) }
       }
       yield batch
     }

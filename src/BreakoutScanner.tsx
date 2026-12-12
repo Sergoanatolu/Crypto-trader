@@ -3,7 +3,7 @@ import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, de
 import { analysisConfig, frameSeconds, scanFrames, touchRanges } from './analysis/config'
 import { appendRecords, readActiveLocks, readRecords, readSignalLock, saveSignalLocks, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import type { Invalidation, SignalLock } from './analysis/signalStability'
-import { decodeRadar, isWarning, radarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
+import { boundaryDistance, decodeRadar, isWarning, radarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
 import { summarizeRadar } from './analysis/radarJournal'
 import { requiredFilters, type RadarReason, type summarizeDecisions } from './analysis/radarDiagnostics'
 import type { SignalOutcome } from './analysis/outcomes'
@@ -52,6 +52,7 @@ const modeLabels: Record<HunterMode, string> = {
   BREAKOUT: 'Пробої',
   RETEST: 'Ретести',
 }
+const funnelLabels = { level: 'Валідність рівня', near: 'Наближення', compression: 'Підтиснення', radar: 'Рішення раннього радара' }
 const statusLabels: Partial<Record<Status, string>> = {
   WATCHING: 'Спостереження', APPROACHING: 'Наближення', PRE_BREAKOUT: 'Підготовка', IMMINENT: 'Впритул до межі',
   LATE: 'Запізно', BREAKOUT: 'Перетин межі', CONFIRMED: 'Підтверджений пробій', RETEST: 'Ретест', FALSE_BREAKOUT: 'Хибний пробій',
@@ -84,6 +85,9 @@ const rejectionLabels: Record<RadarReason, string> = {
   'moving-away': 'Ціна активно віддаляється від рівня',
   'stability-pending': 'Чекаємо другого незалежного оновлення',
   'touch-geometry': 'Фактичні екстремуми не відповідають геометрії рівня',
+  'level-history': 'Замало історії між перевіреними дотиками', 'near-distance': 'Ціна за межами зони наближення в ATR',
+  'market-noise': 'Коливання без достатнього спрямованого прогресу', 'deep-pullback': 'Останній відкат занадто глибокий',
+  'strong-rejection': 'Остання атака завершилася сильним відкиданням', 'few-attacks': 'Замало недавніх атак на рівень',
 }
 const limitLabels: Record<keyof typeof strictLimits, string> = {
   freshContacts: 'Мінімум свіжих дотиків', trendTouches: 'Мінімум дотиків похилої',
@@ -97,6 +101,8 @@ const limitLabels: Record<keyof typeof strictLimits, string> = {
   obstacleATR: 'Відстань до щільності, що блокує пробій, ATR',
   approachATR: 'Підтвердження живого наближення, ATR', retreatATR: 'Допустимий живий відступ, ATR',
   priorCloseATR: 'Попередній імпульс за закриттям, ATR', priorWickATR: 'Попередній імпульс за тінню, ATR',
+  nearATR: 'Максимальна відстань для наближення, ATR', efficiency: 'Мінімальна спрямованість руху',
+  rejectionATR: 'Граничне відкидання від рівня, ATR', lastPullbackATR: 'Максимальний останній відкат, ATR', recentAttacks: 'Мінімальна кількість недавніх атак',
 }
 const rowReasons = (row: ScanRow) => row.radar?.rejected.length
   ? row.radar.rejected.map((reason) => rejectionLabels[reason]).join(' · ')
@@ -127,6 +133,7 @@ const radarFactorLabels: Record<string, string> = {
   contraction: 'Стиснення волатильності', flow: 'Обсяг / потік', freeSpace: 'Вільний простір',
 }
 const labels = {
+  minHistoryBars: 'Історія між дотиками, свічок',
   minVolume: 'Обсяг за 24 год, USDT', minTouches: 'Незалежні дотики',
   levelScore: 'Якість рівня', compression: 'Підтиснення для горизонтальних і похилих',
   rangeScore: 'Якість діапазону', readiness: 'Готовність', rvol: 'RVOL підтвердження', freeSpace: 'Вільний простір, %',
@@ -293,7 +300,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   }, [running, symbols, configKey])
 
   const marketMap = useMemo(() => new Map(markets.map((market) => [market.symbol, market])), [markets])
-  const groups = useMemo(() => {
+  const { groups, duplicates } = useMemo(() => {
     const result: Record<HunterMode, ScanRow[]> = { 'NEAR LEVEL': [], READY: [], BREAKOUT: [], RETEST: [] }
     for (const rows of Object.values(entries)) for (const item of rows) {
       if (direction !== 'ALL' && direction !== item.direction) continue
@@ -301,8 +308,13 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       const market = marketMap.get(item.symbol)
       const browserPrice = market?.exchangeAt && market.exchangeAt > (item.radar?.exchangeEventAt ?? item.updatedAt * 1000)
         && now - market.exchangeAt <= radarPolicy.ttlMs ? market.price : undefined
-      if (item.radar && browserPrice && isWarning(item.status)) {
-        if (!beforeBoundaryCenter(item, browserPrice, market!.exchangeAt! / 1000)) continue
+      if (isPreBreakout(item) && item.radar) {
+        if (now - item.radar.exchangeEventAt > radarPolicy.ttlMs) continue
+        if (browserPrice) {
+          const distance = boundaryDistance(item, browserPrice, market!.exchangeAt!)
+          if (!beforeBoundaryCenter(item, browserPrice, market!.exchangeAt! / 1000)
+            || distance.distanceATR > radarPolicy.limits.nearATR || distance.distanceATR - item.radar.distanceATR > radarPolicy.limits.retreatATR) continue
+        }
       }
       const row = !item.radar && browserPrice ? { ...item, livePrice: browserPrice,
         level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
@@ -310,14 +322,19 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       if (!running && (classified === 'READY' || classified === 'NEAR LEVEL')) continue
       if (classified) result[classified].push(row)
     }
-    for (const stage of hunterModes) result[stage] = topSetups(result[stage], true, true, stage === 'READY')
+    const duplicates: Partial<Record<HunterMode, number>> = {}
+    for (const stage of hunterModes) {
+      const candidates = result[stage].length
+      result[stage] = topSetups(result[stage], true, true, stage === 'READY')
+      duplicates[stage] = candidates - result[stage].length
+    }
     const rank = (row: ScanRow) => {
       const stored = row.signalId && aiRanks.get(row.signalId)
       return stored && now - stored.at < 30000 ? stored.probability : 0
     }
     result.READY.sort((a, b) => Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') || rank(b) - rank(a))
-    return result
-  }, [entries, marketMap, now, policy, radarPolicy.ttlMs, direction, query, running, aiRanks])
+    return { groups: result, duplicates }
+  }, [entries, marketMap, now, policy, radarPolicy, direction, query, running, aiRanks])
   const rows = groups[mode]
   const noticeVisible = notice && (isWarning(notice.status) ? running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
     row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil)
@@ -392,6 +409,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     </header>
     <div className="scanner-progress" role="status" data-processing-lag={progress?.processingLagMs}
       data-radar-filters={progress?.radarDiagnostics && JSON.stringify(progress.radarDiagnostics)}
+      data-qualified-near={groups['NEAR LEVEL'].length} data-qualified-early={groups.READY.length}
+      data-duplicates={(duplicates['NEAR LEVEL'] ?? 0) + (duplicates.READY ?? 0)}
       data-lag-p50={progress?.lagP50} data-lag-p95={progress?.lagP95} data-queue={progress?.queue}
       data-closed-updates={progress?.closedUpdates} data-context-ready={progress?.contextReady}
       data-watch-count={progress?.watchCount} data-hot-count={progress?.hotCount}
@@ -461,8 +480,24 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         {alertStages.map((stage) => <label key={stage}><input type="checkbox" checked={alertPolicy.stages.includes(stage)}
           onChange={(e) => setAlertPolicy({ ...alertPolicy, stages: e.target.checked ? [...alertPolicy.stages, stage] : alertPolicy.stages.filter((value) => value !== stage) })} />{statusLabels[stage] ?? stage}</label>)}
       </details>
-      <details><summary>Чому радар відхиляє ситуації</summary>
+      <details><summary>Діагностика відбору пробоїв</summary>
         {progress?.radarDiagnostics ? <>
+          <dl className="scanner-filter-grid">
+            <dt>Знайдені рівні</dt><dd>{progress.radarDiagnostics.funnel.found}</dd>
+            <dt>Валідні рівні</dt><dd>{progress.radarDiagnostics.funnel.valid}</dd>
+            <dt>Відхилені рівні</dt><dd>{progress.radarDiagnostics.funnel.rejected}</dd>
+            <dt>Наближення до рівня</dt><dd>{progress.radarDiagnostics.funnel.near}</dd>
+            <dt>З підтвердженим підтисненням</dt><dd>{progress.radarDiagnostics.funnel.compression}</dd>
+            <dt>Дублікати в поточних списках</dt><dd>{(duplicates['NEAR LEVEL'] ?? 0) + (duplicates.READY ?? 0)}</dd>
+            <dt>Інвалідовані ситуації</dt><dd>{progress.radarDiagnostics.funnel.invalidated}</dd>
+            <dt>Ранні сигнали до групування</dt><dd>{progress.radarDiagnostics.funnel.early}</dd>
+          </dl>
+          <p>За старим правилом близькості {progress.radarDiagnostics.legacyProximity.count} · відхилено перевіркою {progress.radarDiagnostics.legacyProximity.blocked}</p>
+          {(Object.keys(funnelLabels) as (keyof typeof funnelLabels)[]).map((stage) => <details key={stage}>
+            <summary>{funnelLabels[stage]}</summary>
+            <ul>{[...(progress.radarDiagnostics?.stages[stage] ?? [])].sort((a, b) => b[1] - a[1]).map(([reason, count]) =>
+              <li key={reason}>{rejectionLabels[reason]} · {count}</li>)}</ul>
+          </details>)}
           <p>Епізодів {progress.radarDiagnostics.total} · у ранньому вікні {progress.radarDiagnostics.near} · пройшли {progress.radarDiagnostics.passed}</p>
           <table className="radar-filter-counts"><thead><tr><th>Причина</th><th>Усі</th><th>У ранньому вікні</th><th>Єдина причина у вікні</th></tr></thead>
             <tbody>{[...progress.radarDiagnostics.reasons].sort((a, b) => b.near - a.near || b.all - a.all).map((item) =>
@@ -508,6 +543,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           <MarketList markets={markets} selected={selectedSymbol} onSelect={(symbol) => { setSelected(null); onSelectMarket(symbol) }} />
         </div>
         {listMode === 'signals' && <>
+        <div className="radar-row-decision">Монети {new Set(rows.map((row) => row.symbol)).size} · формації {rows.length}</div>
         <details className="radar-row-decision" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
           <summary>Історія сигналів</summary>
           {!historySignal && <>

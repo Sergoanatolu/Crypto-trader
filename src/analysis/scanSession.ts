@@ -15,6 +15,7 @@ import { endedSignal, SignalStability, type SignalLock } from './signalStability
 import { atrSeries, confirmedPivots } from './math.ts'
 import { compressionContext, detectCompression, hasDirectionalSwings } from './formations.ts'
 import { touchATRSeries } from './touches.ts'
+import { levelRejections } from './qualityControl.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
@@ -115,7 +116,9 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   }
   const reject = (key: string, row: ScanRow, at: number, reason: RadarReason) => {
     const id = episodeId(row), rows = decisionRows(key)
-    rows.set(id, { id, at, inWindow: rows.get(id)?.inWindow ?? false, reasons: [reason], modelUntil: row.freshUntil })
+    const level = levelRejections(row, policy, at / 1000, radarPolicy.limits.freshContacts, radarPolicy.limits.trendTouches, radarPolicy.limits.widthATR)
+    rows.set(id, { id, at, inWindow: rows.get(id)?.inWindow ?? false, reasons: [...new Set([reason, ...level])], modelUntil: row.freshUntil,
+      levelValid: !level.length, nearReasons: [reason], invalidated: row.status === 'INVALIDATED' || row.status === 'FALSE_BREAKOUT' })
   }
   let diagnosticsAt = 0
   let diagnostics = summarizeDecisions([])
@@ -201,10 +204,12 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         if (outOfOrder && !crossedInWick(candidate, event, d.edge)) continue
         const old = radar.get(candidate.id)?.radar
         const id = episodeId(candidate)
-        const cadence = Math.max(200, monitorCadence(d.distancePct))
+        const cadenceFor = (distancePct: number, distanceATR: number) => Math.max(200,
+          Math.min(monitorCadence(distancePct), distanceATR <= radarPolicy.limits.nearATR ? radarPolicy.ttlMs / 2 : Infinity))
+        const cadence = cadenceFor(d.distancePct, d.distanceATR)
         if (monitor.hasCrossed(candidate) && (!lateEntry(candidate, d, radarPolicy) || live.get(candidate.id)?.status === 'LATE')
           || !onlyKey && !crossedInWick(candidate, event, d.edge) && d.distancePct >= 0 && now - (checkedQuotes.get(id) ?? 0) < cadence
-          && !!old && monitorCadence(old.distancePct) <= cadence) continue
+          && !!old && cadenceFor(old.distancePct, old.distanceATR) <= cadence) continue
         checkedQuotes.set(id, now)
         const market = liveMarkets.get(event.symbol)
         const facts = liveFacts.get(event.symbol)
@@ -227,7 +232,9 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           ? { at: event.at, price: event.price, from: observation.crossingFrom, source: event.source === 'trade' ? 'trade' : 'quote' } : undefined
         if (breakMark?.source === 'trade') tradeMarks.set(id, breakMark)
         decisionRows(key).set(id, { id, at: now, reasons: observation.rejected, inWindow: Boolean(observation.inWindow),
-          quoteUntil: observation.validUntil, modelUntil: candidate.freshUntil })
+          quoteUntil: Math.min(observation.validUntil, event.at + radarPolicy.ttlMs), modelUntil: candidate.freshUntil,
+          levelValid: observation.levelRejected?.length === 0, nearReasons: observation.nearRejected,
+          compressionReasons: observation.compressionRejected, legacyNear: observation.legacyNear })
         const status = observation.stage === 'CROSSED' ? 'BREAKOUT' : observation.stage
         let row: ScanRow = { ...model, status, radar: observation, livePrice: event.price, dataQuality: 'live',
           setupScore: observation.score, readinessFactors: observation.factors, rejected: observation.rejected,
@@ -509,9 +516,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       }
       const observed = decisionRows(key)
       const existingIds = new Set(rows.map(episodeId))
-      for (const { id, reason } of report.modelRejections ?? []) {
+      for (const { id, reason, levelValid } of report.modelRejections ?? []) {
         existingIds.add(id)
-        observed.set(id, { id, at: now, inWindow: false, reasons: [reason], modelUntil: freshUntil })
+        observed.set(id, { id, at: now, inWindow: false, reasons: [reason], nearReasons: [reason], modelUntil: freshUntil,
+          levelValid: levelValid ?? false, invalidated: reason === 'invalid-level' })
       }
       for (const id of observed.keys()) if (!existingIds.has(id)) observed.delete(id)
       const candidates = rows.filter((row) => {

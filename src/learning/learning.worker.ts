@@ -5,7 +5,7 @@ import { beforeBoundaryCenter, isPreBreakout } from '../analysis/hunter.ts'
 import { isWarning } from '../analysis/preBreakout.ts'
 import { candlesAt, Collector, get, getAll, put, saveFlow, stats, visit, type FlowMinute, type LiveExample, type MarketHistory } from './storage.ts'
 import { labelPattern, learnPatterns, learningFrames, makePattern, type Example, type Series } from './patterns.ts'
-import { metrics, outcome, predict, trainModel, type Model } from './model.ts'
+import { learningDataVersion, metrics, outcome, predict, trainModel, type Model } from './model.ts'
 import { batchPaper, paperMetrics, plan, profile, similar, simulateTrade, type PaperPolicy, type PaperTrade } from './research.ts'
 
 type Market = { symbol: string; tickSize?: number }
@@ -37,7 +37,8 @@ async function allExamples() {
 }
 const selected = async () => modelPromise ??= (async () => {
   activeId ??= await get<string>('settings', 'active')
-  return activeId ? get<Model>('models', activeId) : undefined
+  const model = activeId ? await get<Model>('models', activeId) : undefined
+  return model?.dataVersion === learningDataVersion ? model : undefined
 })()
 const status = async () => postMessage({ type: 'stats', stats: await stats(), active: await selected(),
   unfinished: await get<Checkpoint>('settings', 'job'), paperLive: Boolean(await get<PaperPolicy>('settings', 'paper-live')) })
@@ -113,7 +114,7 @@ async function start(action: Checkpoint['action'], task: Task) {
       }
       examplesPromise = undefined
       const data = await allExamples()
-      if (data.length < 60) throw new Error('Недостатньо завершених формацій для незалежного навчання')
+      if (data.filter((row) => outcome(row, '10') !== null).length < 60) throw new Error('Недостатньо перевірених формацій для незалежного навчання')
       progress = 0.75
       const factor = Math.max(1, Math.ceil(data.length / 24000))
       const model = await trainModel(data.filter((_, i) => i % factor === 0), async (stage) => {
@@ -153,7 +154,7 @@ async function start(action: Checkpoint['action'], task: Task) {
     if (simulation) postMessage({ type: 'paper', result: { trades: paperTrades, stats: paperMetrics(paperTrades, simulation.balance) } })
     const incumbent = await selected()
     if (incumbent && action === 'collect') {
-      const challenger = (await getAll<Model>('models')).filter((model) => model.approved && model.trainedAt > incumbent.trainedAt)
+      const challenger = (await getAll<Model>('models')).filter((model) => model.approved && model.dataVersion === learningDataVersion && model.trainedAt > incumbent.trainedAt)
         .sort((a, b) => b.trainedAt - a.trainedAt)[0]
       if (challenger) await activate(challenger).catch(() => undefined)
     }
@@ -171,7 +172,7 @@ async function start(action: Checkpoint['action'], task: Task) {
   }
 }
 async function activate(model: Model) {
-  if (!model.approved) throw new Error('Модель не пройшла поріг незалежної перевірки')
+  if (!model.approved || model.dataVersion !== learningDataVersion) throw new Error('Модель не пройшла перевірку для поточної версії ознак')
   const current = await selected()
   if (current && current.id !== model.id && current.trainedAt < model.trainedAt) {
     const rows = (await allExamples()).filter((row) => row.at * 1000 > model.trainedAt)
@@ -244,7 +245,7 @@ self.onmessage = ({ data }: MessageEvent<Command>) => {
       if (virtualPolicy === undefined) virtualPolicy = await get<PaperPolicy | null>('settings', 'paper-live') ?? null
       const proposal = virtualPolicy && forecast['10'] !== undefined
         ? plan(pattern, forecast, similar(pattern, await allExamples()).map(({ row }) => row), virtualPolicy) : null
-      await put<LiveExample>('predictions', id, { pattern: { ...pattern, id, at: Math.ceil(now / 60000) * 60 }, forecast, model: model?.id,
+      await put<LiveExample>('predictions', id, { pattern: { ...pattern, id, quality: { validity: 'valid', reasons: [] }, at: Math.ceil(now / 60000) * 60 }, forecast, model: model?.id,
         paper: proposal && virtualPolicy ? { plan: proposal, rules: virtualPolicy } : undefined })
       return
     }

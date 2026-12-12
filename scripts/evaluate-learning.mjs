@@ -2,11 +2,12 @@
 import { fetchBars } from '../src/marketBars.ts'
 import { frameSeconds } from '../src/analysis/config.ts'
 import { learnPatterns, learningFrames } from '../src/learning/patterns.ts'
-import { splitExamples, trainModel } from '../src/learning/model.ts'
+import { outcome, splitExamples, trainModel } from '../src/learning/model.ts'
 import { profile } from '../src/learning/research.ts'
 
 const exportPython = process.argv.includes('--python')
-const requested = process.argv.slice(2).filter((item) => item !== '--python')
+const qualityControl = process.argv.includes('--quality-control')
+const requested = process.argv.slice(2).filter((item) => item !== '--python' && item !== '--quality-control')
 const symbols = requested.length ? requested : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT']
 if (symbols.some((symbol) => !/^[A-Z0-9]{3,30}USDT$/.test(symbol))) throw new Error('Use Binance perpetual USDT symbols')
 const signal = AbortSignal.timeout(220000)
@@ -44,15 +45,16 @@ for (const symbol of symbols) {
 }
 const model = await trainModel(examples, async (stage) => console.log(stage))
 if (exportPython) {
-  const split = splitExamples(examples)
-  const fields = (rows) => rows.map(({ features, outcomes, symbol, at }) => ({ features, y: Number(outcomes[3].cross != null), symbol, at }))
+  const split = splitExamples(examples.filter((row) => outcome(row, '10') !== null))
+  const fields = (rows) => rows.map((row) => ({ features: row.features, y: outcome(row, '10'), symbol: row.symbol, at: row.at }))
   mkdirSync('artifacts', { recursive: true })
   writeFileSync('artifacts/v7-python-input.json', JSON.stringify({ train: fields(split.train), calibration: fields(split.validation), test: fields(split.test), unseen: split.unseen }))
 }
 const { transform, models, ...evaluation } = model
 void transform
 mkdirSync('docs/validation', { recursive: true })
-writeFileSync('docs/validation/v7-learning.json', JSON.stringify({ source: 'Binance futures public OHLCV', cutoff: new Date(now).toISOString(), days,
+writeFileSync(qualityControl ? 'docs/validation/quality-control-learning.json' : 'docs/validation/v7-learning.json', JSON.stringify({ source: 'Binance futures public OHLCV', cutoff: new Date(now).toISOString(), days,
+  qualityCounts: examples.reduce((counts, row) => { const key = `${row.quality?.validity ?? 'unknown'}:${row.result ?? 'unknown'}`; counts[key] = (counts[key] ?? 0) + 1; return counts }, {}),
   symbols, examples: examples.length, profile: profile(examples), algorithms: Object.fromEntries(Object.entries(models).map(([head, item]) => [head, item.fit.kind])),
   evaluation }, null, 2) + '\n')
 console.log(JSON.stringify({ examples: examples.length, approved: model.approved, tenMinutes: model.metrics['10'], baseline: model.baseline['10']?.brier }))

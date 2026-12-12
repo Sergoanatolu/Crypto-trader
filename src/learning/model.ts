@@ -1,6 +1,7 @@
 ﻿import { featureNames, horizons, type Example, type Features } from './patterns.ts'
 
 export const heads = ['1', '5', '10', '15', '30', 'continuation', 'falseBreak', 'invalidation'] as const
+export const learningDataVersion = 2
 type Head = typeof heads[number]
 type Point = { x: number[]; y: number }
 type Stump = { field: number; edge: number; left: number; right: number }
@@ -11,6 +12,7 @@ type HeadModel = { fit: Classifier; calibration: Calibration }
 export type Metrics = { count: number; positives: number; brier: number; prAuc: number | null; precision: number | null; recall: number | null;
   calibration: { count: number; predicted: number; observed: number }[] }
 export type Model = {
+  dataVersion: number
   id: string; trainedAt: number; transform: Transform; models: Partial<Record<Head, HeadModel>>; metrics: Partial<Record<Head, Metrics>>
   approved: boolean; seenBrier: number | null; unseenBrier: number | null; baselineBrier: number | null
   testStart: number
@@ -32,10 +34,17 @@ export function normalize(x: Features, t: Transform) {
     ? [0, 1] : [Math.max(-6, Math.min(6, (x[i]! - t.mean[i]) / t.scale[i])), 0])
 }
 export function outcome(row: Example, head: Head): number | null {
+  if (!row.quality) return null
+  if (row.quality.validity === 'weak') {
+    // A real crossing by a weak formation remains in the audit as an outcome.
+    // There is no positive eligibility label, and no invented negative crossing.
+    return row.outcomes.at(-1)?.cross == null && !Number.isNaN(Number(head)) ? 0 : null
+  }
   if (head === 'invalidation') return Number(row.outcomes.at(-1)?.invalidated != null)
   if (head === 'continuation' || head === 'falseBreak') {
     const item = row.outcomes.at(-1)
     if (item?.cross == null || item.cross > 30) return null
+    if (item.success == null && item.falseBreak == null && !item.confirmed) return null
     return Number(head === 'continuation' ? item.success != null : item.falseBreak != null)
   }
   return Number(row.outcomes[horizons.findIndex((h) => h === Number(head))]?.cross != null)
@@ -121,11 +130,11 @@ export function splitExamples(source: Example[]) {
 }
 
 export async function trainModel(rows: Example[], checkpoint: (stage: string) => Promise<void> = async () => {}): Promise<Model> {
-  const split = splitExamples(rows), t = transform(split.train)
+  const split = splitExamples(rows.filter((row) => outcome(row, '10') !== null)), t = transform(split.train)
   const walkForward: Model['walkForward'] = [], strictRows = split.test.filter((row) => row.screenReady)
   const strictHits = strictRows.map((row) => row.outcomes[3].cross).filter((n) => n !== null).sort((a, b) => a - b)
   const positives = split.test.filter((row) => outcome(row, '10') === 1).length
-  const model: Model = { id: 'v7-' + Date.now().toString(36), trainedAt: Date.now(), transform: t, models: {}, metrics: {}, baseline: {},
+  const model: Model = { id: 'v7-qc-' + Date.now().toString(36), dataVersion: learningDataVersion, trainedAt: Date.now(), transform: t, models: {}, metrics: {}, baseline: {},
     approved: false, baselineBrier: null, seenBrier: null, unseenBrier: null, testStart: split.second, training: split.train.length,
     validation: split.validation.length, testing: split.test.length, unseen: split.unseen, walkForward, comparison: [],
     strict: { count: strictRows.length, precision: strictRows.length ? strictHits.length / strictRows.length : null,
@@ -137,7 +146,7 @@ export async function trainModel(rows: Example[], checkpoint: (stage: string) =>
       const y = outcome(row, head)
       return y === null ? [] : [{ x, y, symbol: row.symbol }]
     }))
-    if (!train.length || !test.length) continue
+    if (!train.length || !enough(test, 2, 1)) continue
     const base = mean(train.map(({ y }) => y))
     model.baseline[head] = metrics(test.map(({ y }) => ({ p: base, y })))
     if (!enough(train, 120, 15) || !enough(calibration, 45, 8) || !enough(test, 45, 8)) continue
@@ -184,7 +193,7 @@ export async function trainModel(rows: Example[], checkpoint: (stage: string) =>
 }
 
 export function predict(model: Model | undefined, features: Features) {
-  if (!model?.approved) return {}
+  if (!model?.approved || model.dataVersion !== learningDataVersion) return {}
   const x = normalize(features, model.transform), output: Partial<Record<Head, number>> = {}
   let previous = 0
   for (const head of heads) {

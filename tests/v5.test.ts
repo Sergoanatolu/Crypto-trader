@@ -17,7 +17,8 @@ const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => {
     structure: { score: 98, direction, start: time / 1000 - 12000, end: time / 1000, low: 98, high: 101,
       duration: 40, atrRatio: 0.6, bbRatio: 0.6, volumeRatio: 0.7, approachATR: 1, reasons: [],
       anchors: (direction === 'LONG' ? [97, 98, 99] : [103, 102, 101]).map((price, i) => ({ price, time: time / 1000 - (3 - i) * 300 })),
-      evidence: { pullbacks: [2.8, 1.6, 0.7], rangeRatio: 0.7, approachATR: 0.8, directionShare: 0.8 } },
+      evidence: { pullbacks: [2.8, 1.6, 0.7], rangeRatio: 0.7, approachATR: 0.8, directionShare: 0.8,
+        pathEfficiency: 0.75, recentAttacks: 3, rejectionATR: 0.4 } },
     confirmed: true, signalTime: time / 1000, updatedAt: time / 1000, confluence: null, quoteVolume: 100000000,
     change: 0, checkedAt: time, freshUntil: time + 300000, tickSize: 0.1,
     level: { id: direction, price: direction === 'LONG' ? 100.17 : 99.83, low: direction === 'LONG' ? 100.09 : 99.75,
@@ -250,4 +251,41 @@ test('a high ranking cannot admit a level with missing or incompatible touch geo
     assert.ok(checked.rejected.includes('touch-geometry'))
     assert.equal(checked.stage, 'APPROACHING')
   }
+})
+
+test('a valid approach can be watched without promoting it to a strict warning', () => {
+  const row = candidate()
+  row.structure!.evidence!.pullbacks = [0.8, 0.9]
+  const event = quote(100.13, 1000)
+  const result = new PreBreakoutMonitor().observe(row, event, undefined, event.at, settings, radarDefaults)!.observation
+  assert.equal(result.nearEligible, true)
+  assert.ok(result.compressionRejected!.includes('pullbacks'))
+  assert.equal(qualifies({ ...row, status: result.stage, livePrice: event.price, radar: result }, settings, event.at), 'NEAR LEVEL')
+})
+
+test('proximity does not bypass a weak level, chaos, or a sharp rejection', () => {
+  for (const [key, value, reason] of [
+    ['pathEfficiency', 0.01, 'market-noise'], ['rejectionATR', 2, 'strong-rejection'], ['recentAttacks', 1, 'few-attacks'],
+  ] as const) {
+    const row = candidate()
+    row.structure!.evidence![key] = value
+    const event = quote(100.13, 1000)
+    const found = new PreBreakoutMonitor().observe(row, event, undefined, event.at, settings, radarDefaults)!.observation
+    assert.ok(found.nearRejected!.includes(reason))
+    assert.equal(qualifies({ ...row, status: found.stage, livePrice: event.price, radar: found }, settings, event.at), null)
+  }
+  const row = candidate()
+  row.level.evidence!.validContacts = 2
+  const event = quote(100.13, 1000)
+  const found = new PreBreakoutMonitor().observe(row, event, undefined, event.at, settings, radarDefaults)!.observation
+  assert.ok(found.nearRejected!.includes('contact-history'))
+})
+
+test('consolidation cannot substitute for a contracting range setup; verified runway is scored', () => {
+  const row = { ...candidate(), boundaryType: 'range' as const, consolidationScore: 100 }
+  row.structure!.evidence!.pullbacks = [0.5, 1]
+  const event = quote(100.13, 1000)
+  const found = new PreBreakoutMonitor().observe(row, event, undefined, event.at, settings, radarDefaults)!.observation
+  assert.equal(found.factors.find((factor) => factor.name === 'compression')?.value, 0)
+  assert.ok(found.factors.find((factor) => factor.name === 'freeSpace')!.value! > 0)
 })

@@ -1,7 +1,7 @@
 import type { Bar } from '../levels.ts'
 import type { ScanRow } from './types.ts'
 import { frameSeconds } from './config.ts'
-import { isPreBreakout } from './hunter.ts'
+import { edgeAt, isPreBreakout } from './hunter.ts'
 export const runtimeConfig = { concurrency: 3, streamBatch: 160, maxStreams: 2000, reconnectMaxMs: 60000, alertCooldownMs: 60000, version: '5.0.0', journalVersion: 5 }
 export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit = 499) {
   const step = frameSeconds(frame)
@@ -10,29 +10,42 @@ export function mergeBars(previous: Bar[], incoming: Bar[], frame: string, limit
   return { bars, gap }
 }
 export function signalKey(row: Pick<ScanRow, 'symbol' | 'frame' | 'direction' | 'level'>) { return `${row.symbol}:${row.frame}:${row.direction}:${row.level.id}` }
+export function relatedLevels(a: ScanRow, b: ScanRow, crossFrame = true) {
+  if (a.symbol !== b.symbol || a.direction !== b.direction) return false
+  const longer = Math.max(frameSeconds(a.frame), frameSeconds(b.frame))
+  if (a.frame !== b.frame && (!crossFrame || longer / Math.min(frameSeconds(a.frame), frameSeconds(b.frame)) > 6
+    || Math.abs(a.updatedAt - b.updatedAt) > longer)) return false
+  const at = Math.max(a.updatedAt, b.updatedAt), start = Math.max(at - longer, a.level.anchorTime, b.level.anchorTime)
+  const sign = a.direction === 'LONG' ? 1 : -1
+  const overlap = (time: number) => {
+    const range = (row: ScanRow) => {
+      const edge = edgeAt(row.level, row.direction, time), inner = edge - sign * (row.level.high - row.level.low)
+      return [Math.min(edge, inner), Math.max(edge, inner)]
+    }
+    const [lowA, highA] = range(a), [lowB, highB] = range(b)
+    return Math.max(lowA, lowB) <= Math.min(highA, highB)
+  }
+  return overlap(at) && overlap(start)
+}
 export function topSetups(rows: ScanRow[], grouped = true, related = false, preferHorizontal = false) {
   const score = (row: ScanRow) => isPreBreakout(row) ? row.setupScore ?? 0 : row.confirmationScore ?? 0
-  const ranked = [...new Map(rows.map((r) => [`${signalKey(r)}:${r.confirmed}`, r])).values()]
-    .sort((a, b) => {
-      const priority = preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0
-      const shelf = (row: ScanRow) => row.boundaryType === 'horizontal' ? row.structure?.evidence?.shelf?.attacks ?? 0 : 0
-      const testedShelf = preferHorizontal ? Number(shelf(b) >= 3) - Number(shelf(a) >= 3) : 0
-      return priority || testedShelf || (related ? score(b) - score(a) || b.levelScore - a.levelScore || a.id.localeCompare(b.id) : b.breakoutScore - a.breakoutScore)
-    })
+  const priority = (a: ScanRow, b: ScanRow) => preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0
+  const ordered = [...rows].sort((a, b) => related ? score(b) - score(a) || b.levelScore - a.levelScore || priority(a, b)
+    || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id) : priority(a, b) || b.breakoutScore - a.breakoutScore)
+  const exact = new Set<string>()
+  const ranked = ordered.filter((row) => {
+    const key = row.signalId ?? `${signalKey(row)}:${row.confirmed}`
+    if (exact.has(key)) return false
+    exact.add(key)
+    return true
+  })
   if (!grouped) return ranked
   const groups: ScanRow[] = []
   const byMarket = new Map<string, ScanRow[]>()
   for (const row of ranked) {
     const key = related ? `${row.symbol}:${row.direction}` : `${row.symbol}:${row.direction}:${row.confirmed}`
     const bucket = byMarket.get(key) ?? []
-    const match = bucket.find((other) => {
-      const overlap = Math.max(other.level.low, row.level.low) <= Math.min(other.level.high, row.level.high)
-      if (!overlap) return false
-      if (other.frame === row.frame) return true
-      const larger = Math.max(frameSeconds(other.frame), frameSeconds(row.frame))
-      const smaller = Math.min(frameSeconds(other.frame), frameSeconds(row.frame))
-      return related && larger / smaller <= 6 && Math.abs(other.updatedAt - row.updatedAt) <= larger
-    })
+    const match = bucket.find((other) => relatedLevels(other, row, related))
     if (match) {
       if (match.frame !== row.frame) match.relatedFrames = [...new Set([match.frame, ...(match.relatedFrames ?? []), row.frame, ...(row.relatedFrames ?? [])])]
       continue
@@ -40,7 +53,7 @@ export function topSetups(rows: ScanRow[], grouped = true, related = false, pref
     const representative = { ...row }
     bucket.push(representative); byMarket.set(key, bucket); groups.push(representative)
   }
-  return groups
+  return groups.sort(priority)
 }
 export function parseKline(row: unknown): Bar {
   if (!Array.isArray(row) || row.length < 6) throw new Error('Invalid OHLCV response')

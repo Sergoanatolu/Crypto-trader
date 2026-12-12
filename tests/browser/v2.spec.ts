@@ -2,8 +2,12 @@ import { mockWorkerSockets } from './workerSockets'
 import { test, expect, type BrowserContext, type WebSocketRoute } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { analysisConfig } from '../../src/analysis/config'
+import { analyzeMarket } from '../../src/analysis/engine'
+import { beforeBoundaryCenter, edgeAt, hunterDefaults, isPreBreakout } from '../../src/analysis/hunter'
+import { crossedInBars, episodeId, priorImpulse } from '../../src/analysis/preBreakout'
+import type { Bar } from '../../src/levels'
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/btcusdt-5m.json', import.meta.url), 'utf8'))
-async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void } = {}) {
+async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void; onBase?: (bars: Bar[]) => void } = {}) {
   await mockWorkerSockets(context)
   const symbols = ['BTCUSDT', 'ETHUSDT', ...Array.from({ length: Math.max(0, (options.count ?? 2) - 2) }, (_, i) => `LOAD${i}USDT`)]
   await context.routeWebSocket(/fstream/, (socket) => options.socket?.(socket))
@@ -18,6 +22,7 @@ async function provider(context: BrowserContext, options: { count?: number; sock
     if (url.pathname.endsWith('fundingRate')) return route.fulfill({ json: [] })
     const frame = url.searchParams.get('interval') ?? '5m', seconds = Number.parseInt(frame) * (frame.endsWith('h') ? 3600 : frame.endsWith('d') ? 86400 : frame.endsWith('w') ? 604800 : 60)
     const last = Math.floor(Number(url.searchParams.get('endTime') ?? Date.now()) / 1000 / seconds) * seconds
+    if (frame === '5m' && url.searchParams.get('symbol') === 'BTCUSDT') options.onBase?.(fixture.bars.map((bar: Bar, i: number) => ({ ...bar, time: last - (498 - i) * seconds })))
     return route.fulfill({ json: fixture.bars.map((b: Record<string, number>, i: number) => [(last - (498 - i) * seconds) * 1000, b.open, b.high, b.low, b.close, b.volume, 0, 0, 0, b.volume * 0.55]) })
   })
 }
@@ -94,7 +99,8 @@ test('selected depth and tape synchronize, clear gaps and stop when the panel is
 
 test('an unprepared crossing stays out of strict radar and preserves the trade coordinates', async ({ context, page }) => {
   let ticker: WebSocketRoute | undefined
-  await provider(context, { count: 600, socket: (socket) => { if (socket.url().includes('!ticker@arr')) ticker = socket } })
+  let base: Bar[] = []
+  await provider(context, { count: 600, onBase: (bars) => { base = bars }, socket: (socket) => { if (socket.url().includes('!ticker@arr')) ticker = socket } })
   await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({
     distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0,
     minTouches: 2, readiness: 0, freeSpace: 0, minVolume: 0,
@@ -102,11 +108,18 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   await page.goto('./')
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
   await page.locator('.hunter-bar > button').first().click()
-  const row = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]:not([data-boundary-type="trend"])').first()
-  await expect(row).toBeVisible({ timeout: 20000 })
-  const edge = Number(await row.getAttribute('data-edge'))
-  const width = Number(await row.getAttribute('data-zone-width'))
-  const direction = await row.getAttribute('data-direction')
+  await expect.poll(() => base.length).toBeGreaterThan(0)
+  const now = Date.now()
+  const policy = { ...hunterDefaults, distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0, minTouches: 2, readiness: 0, freeSpace: 0, minVolume: 0 }
+  const report = analyzeMarket({ bars: base, now, symbol: 'BTCUSDT', frame: '5m', earlyTracking: true, hunterPolicy: policy })
+  const closed = base.filter((bar) => (bar.time + 300) * 1000 <= now)
+  const model = report.setups.find((row) => row.boundaryType !== 'trend' && isPreBreakout(row) && row.levelScore >= 20
+    && row.level.distancePct < 1 && beforeBoundaryCenter(row, row.price, now / 1000)
+    && !priorImpulse(row, closed, 300) && !crossedInBars(row, closed, 300))!
+  expect(model).toBeDefined()
+  const edge = edgeAt(model.level, model.direction, now / 1000)
+  const width = model.level.high - model.level.low
+  const direction = model.direction
   const sign = direction === 'LONG' ? 1 : -1
   await expect.poll(async () => {
     for (const worker of page.workers()) {
@@ -129,10 +142,9 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
   await page.getByRole('textbox', { name: 'Знайти ситуацію' }).fill('BTCUSDT')
   await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]')).toHaveCount(0)
+  const id = episodeId(model)
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
-  const observed = page.locator('button.scanner-table-row[data-symbol="BTCUSDT"][data-episode]').first()
-  await expect(observed).toBeVisible()
-  const id = await observed.getAttribute('data-episode')
+  await expect(page.locator(`button.scanner-table-row[data-episode="${id}"]`)).toHaveCount(0)
   const episode = page.locator(`button.scanner-table-row[data-episode="${id}"]`)
   const recorded = () => page.evaluate((key) => new Promise<{ type: string; status: string; at: number }[]>((resolve, reject) => {
     const open = indexedDB.open('breakout-terminal')
@@ -148,6 +160,7 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
       }
     }
   }), id)
+  await expect.poll(async () => (await recorded()).map((event) => event.status)).toContain('APPROACHING')
   const trade = await send(0.002)
   await page.getByRole('button', { name: /^Пробої/ }).click()
   await expect(episode).toBeVisible()

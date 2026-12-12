@@ -74,8 +74,8 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   const compressionInputs = compressionContext(bars, atr, pivots, cfg)
   const seen = { high: Math.max(...bars.map((bar) => bar.high)), low: Math.min(...bars.map((bar) => bar.low)) }
   if (input.earlyTracking) report.modelRejections = []
-  const rejectModel = (id: string, reason: NonNullable<Report['modelRejections']>[number]['reason']) => {
-    report.modelRejections?.push({ id: `model:${symbol}:${id}`, reason })
+  const rejectModel = (id: string, reason: NonNullable<Report['modelRejections']>[number]['reason'], levelValid = false) => {
+    report.modelRejections?.push({ id: `model:${symbol}:${id}`, reason, levelValid })
   }
   const add = (zone: Zone, boundaryType: BoundaryType, rangeScore = 0) => {
     const edge = edgeAt(zone, zone.originalKind === 'high' ? 'LONG' : 'SHORT', decision)
@@ -87,9 +87,9 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     if (zone.status === 'INVALIDATED') { rejectModel(zone.id, 'invalid-level'); return }
     if (zone.touches < cfg.minTouches) { rejectModel(zone.id, 'touches'); return }
     if (!geometryValid) { rejectModel(zone.id, 'touch-geometry'); return }
-    if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) { rejectModel(zone.id, 'already-crossed'); return }
+    if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) { rejectModel(zone.id, 'already-crossed', true); return }
     if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
-      rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range'); return
+      rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range', true); return
     }
     const compression = zone.breakTime === null ? detectCompression(bars, atr, pivots, zone, cfg, compressionInputs) : null
     if (compression && (!report.compression || compression.score > report.compression.score)) report.compression = compression

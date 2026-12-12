@@ -25,7 +25,7 @@ const scoreOf = (row: ScanRow) => {
 const bucket = (row: ScanRow) => `${row.symbol}:${row.frame}`
 
 export function sameFormation(a: ScanRow, b: ScanRow, time: number) {
-  if (a.symbol !== b.symbol || Boolean(a.level.projection) !== Boolean(b.level.projection)) return false
+  if (a.symbol !== b.symbol) return false
   const width = (a.level.high - a.level.low + b.level.high - b.level.low) / 2
   const center = (row: ScanRow, at: number) => edgeAt(row.level, row.direction, at) - signOf(row) * (row.level.high - row.level.low) / 2
   const sharedAnchor = Math.max(a.level.anchorTime, b.level.anchorTime)

@@ -206,9 +206,21 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   const advance = (series: number[]) => series.slice(1).filter((close, i) => close > series[i]).length / (series.length - 1)
   const directionShare = Math.min(advance(signedCloses), advance(actualCloses))
   const priceApproachATR = median(actualCloses.slice(-3)) - median(actualCloses.slice(0, 3))
+  const efficiency = (values: number[]) => {
+    const travel = values.slice(1).reduce((sum, price, index) => sum + Math.abs(price - values[index]), 0)
+    return travel > 0 ? (values.at(-1)! - values[0]) / travel : 0
+  }
+  const pathEfficiency = Math.min(efficiency(signedCloses), efficiency(actualCloses))
+  const rejectionATR = Math.max(0, ...closes.slice(-3).map((bar) => {
+    const edge = edgeAt(level, direction, bar.time)
+    const extreme = sign > 0 ? bar.high : bar.low
+    const center = edge - sign * (level.high - level.low) / 2
+    return sign * (extreme - center) >= 0 ? sign * (extreme - bar.close) / a : 0
+  }))
+  const recentAttacks = (level.touchHistory?.attacks ?? level.touchTimes ?? []).filter((at) => at >= recent[0].time && at <= bars[end].time).length
   const shelf = shelfPressure(level, recent, opposite, a, bars[end].time - bars[end - 1].time, cfg.independentBars)
   return { score, factors, anchors: shelf?.swings.length === 3 ? shelf.swings : opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
-    evidence: { pullbacks, rangeRatio, approachATR: drift, directionShare, priceApproachATR, shelf } }
+    evidence: { pullbacks, rangeRatio, approachATR: drift, directionShare, priceApproachATR, shelf, pathEfficiency, rejectionATR, recentAttacks } }
 }
 
 export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults, tick = 0, contactAtr = atr): Consolidation | null {
