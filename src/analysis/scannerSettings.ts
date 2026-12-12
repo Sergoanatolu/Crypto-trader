@@ -1,4 +1,4 @@
-import { analysisConfig, scanFrames, type AnalysisConfig } from './config.ts'
+import { analysisConfig, scanFrames, touchRanges, type AnalysisConfig } from './config.ts'
 import type { Direction, ScanRow, Status } from './types.ts'
 export type ScannerSettings = {
   frames: string[]; direction: 'ALL' | Direction; volume: number; touches: number;
@@ -34,7 +34,12 @@ export function decodeScannerSettings(value: unknown): ScannerSettings {
       if (typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10000) result.config[key] = n
     }
     for (const key of ['history', 'minHistory', 'atrPeriod', 'pivotRadius', 'independentBars', 'confirmCloses', 'maxAge', 'maxLevels', 'minTouches', 'compressionWindow', 'consolidationWindow', 'minConsolidationBars', 'requestSpacingMs', 'cyclePauseMs', 'staleMs'] as const) result.config[key] = Math.max(1, Math.round(result.config[key]))
+    for (const key of Object.keys(touchRanges) as (keyof typeof touchRanges)[]) {
+      const [min, max] = touchRanges[key]
+      result.config[key] = Math.max(min, Math.min(max, result.config[key]))
+    }
     result.config.history = Math.max(60, Math.min(499, result.config.history))
+    result.config.touchATRPeriod = Math.min(result.config.history - 1, Math.round(result.config.touchATRPeriod))
     result.config.minHistory = Math.min(result.config.history, Math.max(20, result.config.minHistory))
     result.config.pivotRadius = Math.min(64, Math.floor((result.config.minHistory - 1) / 2), result.config.pivotRadius)
     result.config.compressionWindow = Math.min(result.config.history, Math.max(10, result.config.compressionWindow))

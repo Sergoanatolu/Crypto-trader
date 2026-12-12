@@ -1,0 +1,108 @@
+{
+  "source": "Binance USD-M closed OHLCV",
+  "capturedAt": "2026-12-12T13:45:45.931Z",
+  "results": [
+    {
+      "symbol": "BTCUSDT",
+      "frame": "5m",
+      "candles": 1000,
+      "prefixes": 191,
+      "independentTests": 400,
+      "repeatedAttacks": 509,
+      "pendingObserved": 54,
+      "confirmedTypes": {
+        "horizontal": 171,
+        "trend": 218,
+        "range": 11
+      },
+      "geometryChanges": 0,
+      "revisionChanges": 0,
+      "errors": 0
+    },
+    {
+      "symbol": "BTCUSDT",
+      "frame": "15m",
+      "candles": 1000,
+      "prefixes": 191,
+      "independentTests": 340,
+      "repeatedAttacks": 417,
+      "pendingObserved": 39,
+      "confirmedTypes": {
+        "horizontal": 144,
+        "trend": 192,
+        "range": 4
+      },
+      "geometryChanges": 0,
+      "revisionChanges": 0,
+      "errors": 0
+    },
+    {
+      "symbol": "ETHUSDT",
+      "frame": "5m",
+      "candles": 1000,
+      "prefixes": 191,
+      "independentTests": 355,
+      "repeatedAttacks": 461,
+      "pendingObserved": 43,
+      "confirmedTypes": {
+        "horizontal": 160,
+        "trend": 191,
+        "range": 4
+      },
+      "geometryChanges": 0,
+      "revisionChanges": 0,
+      "errors": 0
+    },
+    {
+      "symbol": "ETHUSDT",
+      "frame": "15m",
+      "candles": 1000,
+      "prefixes": 191,
+      "independentTests": 352,
+      "repeatedAttacks": 453,
+      "pendingObserved": 54,
+      "confirmedTypes": {
+        "horizontal": 147,
+        "trend": 205,
+        "range": 0
+      },
+      "geometryChanges": 0,
+      "revisionChanges": 0,
+      "errors": 0
+    },
+    {
+      "symbol": "SOLUSDT",
+      "frame": "5m",
+      "candles": 1000,
+      "prefixes": 191,
+      "independentTests": 371,
+      "repeatedAttacks": 486,
+      "pendingObserved": 59,
+      "confirmedTypes": {
+        "horizontal": 157,
+        "trend": 204,
+        "range": 10
+      },
+      "geometryChanges": 0,
+      "revisionChanges": 0,
+      "errors": 0
+    },
+    {
+      "symbol": "SOLUSDT",
+      "frame": "15m",
+      "candles": 1000,
+      "prefixes": 191,
+      "independentTests": 346,
+      "repeatedAttacks": 443,
+      "pendingObserved": 55,
+      "confirmedTypes": {
+        "horizontal": 151,
+        "trend": 178,
+        "range": 17
+      },
+      "geometryChanges": 0,
+      "revisionChanges": 0,
+      "errors": 0
+    }
+  ]
+}

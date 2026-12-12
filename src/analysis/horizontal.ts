@@ -4,11 +4,12 @@ import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from '.
 import { withLevelQuality } from './levelQuality.ts'
 import { mean } from './math.ts'
 import { confirmedCandleMark } from './breakoutEvidence.ts'
+import { detectorConfig, TouchDetector, touchTolerance } from './touches.ts'
 
 // Process confirmations and candles in timestamp order. A pivot becomes available
 // only at i + radius; its wick time is an anchor, never a historical signal time.
-export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0, tickBuffer = 0): Zone[] {
-  type Internal = Zone & { lastIndex: number; departed: boolean; leftAfterBreak: boolean; reactionCounted: boolean; beyond: number; breakIndex: number; confirmedIndex: number; touchVolumes: number[]; reactionStrengths: number[]; deviations: number[]; violations: number; observations: number }
+export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0, tickBuffer = 0, contactAtr = atr): Zone[] {
+  type Internal = Zone & { detector: TouchDetector; lastIndex: number; leftAfterBreak: boolean; beyond: number; breakIndex: number; confirmedIndex: number; violations: number; observations: number }
   const zones: Internal[] = []
   const volumeBaseline: number[] = []
   let rollingVolume = 0
@@ -17,24 +18,35 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
     rollingVolume += bars[i].volume - (i >= 20 ? bars[i - 20].volume : 0)
   }
   let cursor = 0
+  const step = frameSeconds(frame), contactCfg = detectorConfig(cfg)
+  const testBar = (zone: Internal, index: number) => {
+    const baseline = volumeBaseline[index]
+    const touch = zone.detector.observe(bars[index], contactAtr[index], baseline > 0 ? bars[index].volume / baseline : null)
+    if (touch) {
+      zone.touches++; zone.reactions++; zone.lastTouch = touch.at
+      zone.lastIndex = index
+    }
+  }
   for (let i = 0; i < bars.length; i++) {
     const bar = bars[i], a = atr[i]
     if (a <= 0) continue
     while (cursor < pivots.length && pivots[cursor].confirmedAt === i) {
       const pivot = pivots[cursor++]
-      const tolerance = Math.max(tickSize, pivot.atr * cfg.zoneATR)
-      const baseline = volumeBaseline[pivot.index]
+      if (contactAtr !== atr && bars.length >= cfg.history && pivot.index < cfg.touchATRPeriod) continue
+      const tolerance = touchTolerance(contactAtr[pivot.index], tickSize, contactCfg)
       // A bounded zone prevents chaining a long staircase into one price level.
       const existing = zones.find((z) => z.originalKind === pivot.kind && z.status !== 'INVALIDATED' && pivot.price >= z.low && pivot.price <= z.high)
-      if (existing) existing.deviations.push(Math.abs(pivot.price - existing.price) / tolerance)
-      else zones.push({
+      if (existing) continue
+      const detector = new TouchDetector({ kind: pivot.kind, width: tolerance, center: () => pivot.price, knownAt: bar.time + step }, contactCfg, tickSize, step)
+      const zone: Internal = {
         id: `${frame}:${pivot.kind}:${pivot.time}`, price: pivot.price, low: pivot.price - tolerance, high: pivot.price + tolerance,
         kind: pivot.kind, originalKind: pivot.kind, createdAt: bar.time + frameSeconds(frame), anchorTime: pivot.time,
-        lastTouch: pivot.time, touches: 1, reactions: 1, volumeRatio: 0, score: 0, status: 'FORMING', roleReversed: false,
+        lastTouch: pivot.time, touches: 0, reactions: 0, volumeRatio: 0, score: 0, status: 'FORMING', roleReversed: false,
         breakTime: null, confirmedAt: null, distancePct: 0, distanceATR: 0, frame,
-        lastIndex: pivot.index, departed: false, leftAfterBreak: false, reactionCounted: true, beyond: 0, breakIndex: -1, confirmedIndex: -1, reactionStrengths: [], deviations: [], violations: 0, observations: 0, touchTimes: [pivot.time],
-        touchVolumes: baseline > 0 ? [bars[pivot.index].volume / baseline] : [],
-      })
+        detector, lastIndex: pivot.index, leftAfterBreak: false, beyond: 0, breakIndex: -1, confirmedIndex: -1, violations: 0, observations: 0,
+      }
+      for (let j = pivot.index; j < i; j++) testBar(zone, j)
+      zones.push(zone)
     }
     for (const zone of zones) {
       if (zone.status === 'INVALIDATED') continue
@@ -43,21 +55,14 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
       const beyond = sign * (bar.close - zone.price) > (zone.high - zone.low) / 2 + Math.max(a * cfg.breakATR, tickSize * tickBuffer)
       const inside = sign * (bar.close - zone.price) < -(zone.high - zone.low) / 2
       const touched = bar.high >= zone.low && bar.low <= zone.high
-      const departure = (zone.kind === 'high' ? zone.price - bar.close : bar.close - zone.price) / a
-      if (zone.breakTime === null) { zone.observations++; if (beyond) zone.violations++ }
-      const edgeDistance = departure - (zone.high - zone.low) / (2 * a)
-      const departed = !touched && edgeDistance >= cfg.touchDepartureATR
-      if (departed) zone.departed = true
-      if (departed && departure >= cfg.reactionATR && !zone.reactionCounted) { zone.reactions++; zone.reactionStrengths.push(departure); zone.reactionCounted = true }
-      if (touched && zone.departed) {
-        zone.departed = false
-        if (i - zone.lastIndex >= cfg.independentBars) {
-          zone.touches++; zone.touchTimes!.push(bar.time); zone.lastTouch = bar.time; zone.lastIndex = i; zone.reactionCounted = false
-          if (volumeBaseline[i] > 0) zone.touchVolumes.push(bar.volume / volumeBaseline[i])
-        }
+      if (zone.breakTime === null) {
+        zone.observations++
+        if (beyond) zone.violations++
+        if (!outside) testBar(zone, i)
       }
       const previousInside = i > 0 && sign * (bars[i - 1].close - zone.price) <= (zone.high - zone.low) / 2
       if (zone.breakTime === null && outside && previousInside && bar.time >= zone.createdAt) {
+        zone.detector.finish()
         zone.breakTime = bar.time + frameSeconds(frame); zone.breakIndex = i; zone.beyond = beyond ? 1 : 0; zone.status = 'BREAKOUT'
         zone.breakMark = confirmedCandleMark(bar.time, zone.breakTime, bar.close)
         const baseline = volumeBaseline[i]
@@ -101,23 +106,25 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
   }
   const price = bars.at(-1)?.close ?? 0, a = atr.at(-1) ?? 0
   const ranked = zones.map((z) => {
-    z.volumeRatio = mean(z.touchVolumes)
+    const touchHistory = z.detector.history(), contacts = touchHistory.valid
+    const touchVolumes = contacts.flatMap((touch) => touch.volumeRatio === null ? [] : [touch.volumeRatio])
+    z.volumeRatio = mean(touchVolumes)
     z.distancePct = price > 0 ? Math.abs(price - z.price) / price * 100 : 0
     z.distanceATR = a > 0 ? Math.abs(price - z.price) / a : Infinity
     const quality = cfg.model.levelQuality
     const reliability = 1 - Math.exp(-z.touches / quality.touchScale)
-    const response = Math.min(1, z.reactions / Math.max(1, z.touches)) * (1 - Math.exp(-(mean(z.reactionStrengths) || cfg.reactionATR) / quality.reactionScaleATR))
+    const response = 1 - Math.exp(-mean(contacts.map((touch) => touch.reactionATR)) / quality.reactionScaleATR)
     const recency = Math.exp(-(bars.length - 1 - z.lastIndex) / cfg.maxAge)
     const duration = Math.min(1, (z.lastTouch - z.anchorTime) / ((bars[1]?.time - bars[0]?.time || 1) * quality.durationBars))
     if (z.breakTime === null && z.status !== 'INVALIDATED') z.status = z.distanceATR <= cfg.nearATR ? 'APPROACHING' : 'WATCHING'
-    const { lastIndex: _last, departed: _departed, leftAfterBreak: _left, reactionCounted: _counted, beyond: _beyond, breakIndex: _break, confirmedIndex: _confirmed, touchVolumes, reactionStrengths, deviations, violations, observations, ...zone } = z
-    return withLevelQuality(zone, cfg, {
+    const { detector: _detector, lastIndex: _last, leftAfterBreak: _left, beyond: _beyond, breakIndex: _break, confirmedIndex: _confirmed, violations, observations, ...zone } = z
+    return withLevelQuality({ ...zone, touchHistory, touchTimes: contacts.map((touch) => touch.at) }, cfg, {
       touches: reliability * 100,
-      reaction: reactionStrengths.length ? response * 100 : null,
+      reaction: contacts.length ? response * 100 : null,
       volume: touchVolumes.length ? (1 - Math.exp(-z.volumeRatio / quality.volumeScale)) * 100 : null,
       recency: recency * 100,
       duration: duration * 100,
-      geometry: deviations.length ? Math.max(0, 1 - mean(deviations) - violations / Math.max(1, observations)) * 100 : null,
+      geometry: contacts.length ? Math.max(0, 1 - mean(contacts.map((touch) => touch.deviation)) - violations / Math.max(1, observations)) * 100 : null,
     })
   }).sort((a, b) => Number(a.status === 'INVALIDATED') - Number(b.status === 'INVALIDATED') || b.score - a.score)
   const selected: Zone[] = []

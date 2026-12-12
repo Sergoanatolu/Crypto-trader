@@ -14,6 +14,7 @@ import { priceDrivesTrendCross, type MarketMark } from './breakoutEvidence.ts'
 import { endedSignal, SignalStability, type SignalLock } from './signalStability.ts'
 import { atrSeries, confirmedPivots } from './math.ts'
 import { compressionContext, detectCompression, hasDirectionalSwings } from './formations.ts'
+import { touchATRSeries } from './touches.ts'
 export type ScanCommand = {
   type: 'start'
   markets: ScanMarket[]
@@ -464,8 +465,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const hasPreparing = locks.some((lock) => lock.boundary.breakTime === null && !endedSignal(lock))
         const pivots = hasPreparing ? confirmedPivots(bars, atr, cfg) : []
         const context = hasPreparing ? compressionContext(bars, atr, pivots, cfg) : null
+        const contactAtr = hasPreparing ? touchATRSeries(bars, cfg.touchATRPeriod) : atr
         for (const lock of locks) {
           const matching = boundaryRows.get(lock)
+          if (current && !report.issues.length) stability.refreshTouches(lock, bars, contactAtr, cfg)
           const structure = matching && context && lock.boundary.breakTime === null
             ? detectCompression(bars, atr, pivots, lock.boundary, cfg, context) : null
           const structurallyValid = hasDirectionalSwings(structure, lock.initial.direction, atr.at(-1) ?? 0, lock.initial.tickSize)
@@ -476,6 +479,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           const base = matching ?? lock.initial
           let pinned = stability.lockedRow(lock, { ...base, price: last.close, updatedAt: last.time + step,
             checkedAt: now, observedAt: now, freshUntil, eventAt: lock.current.at / 1000,
+            levelScore: lock.boundary.score,
             confirmed: lock.current.confirmed, dataQuality: current ? 'closed' : 'repairing', radar: undefined,
             stabilityModelMissing: !matching })
           if (!endedSignal(lock) && isPreBreakout(pinned)) {

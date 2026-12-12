@@ -60,10 +60,11 @@ test('consolidation proposes two causal boundary types with separate directions'
 })
 
 test('touch too soon after a departure cannot become a touch while the same contact continues', () => {
-  const bars = barsFor([100, 99, 99, 100, 100, 100, 99, 99, 100])
+  const bars = barsFor([100, 99, 99, 100, 100, 100, 99, 99, 100, 98.8])
   const pivot = { index: 0, confirmedAt: 1, time: bars[0].time, price: 100, kind: 'high' as const, atr: 1 }
   const config = { ...analysisConfig, independentBars: 5 }
   assert.equal(horizontalLevels(bars.slice(0, 6), Array(6).fill(1), [pivot], frame, config)[0].touches, 1)
+  assert.equal(horizontalLevels(bars.slice(0, 9), Array(9).fill(1), [pivot], frame, config)[0].touches, 1)
   assert.equal(horizontalLevels(bars, Array(bars.length).fill(1), [pivot], frame, config)[0].touches, 2)
 })
 

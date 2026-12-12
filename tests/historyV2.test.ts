@@ -42,5 +42,8 @@ test('signal outcomes distinguish unavailable horizons and use future bars only 
 test('a wick plateau cannot rearm a touch until a whole candle leaves the zone', () => {
   const bars = Array.from({ length: 21 }, (_, i) => ({ time: 1000 + i * 300, open: 98, high: 100, low: 97, close: 98, volume: 100 }))
   const pivots = [{ index: 1, time: bars[1].time, confirmedAt: 4, kind: 'high' as const, price: 100, atr: 1 }]
-  assert.equal(horizontalLevels(bars, Array(21).fill(1), pivots, '5m')[0].touches, 1)
+  const plateau = horizontalLevels(bars, Array(21).fill(1), pivots, '5m')[0]
+  assert.equal(plateau.touches, 0)
+  assert.equal(plateau.touchHistory!.attacks.length, 1)
+  assert.equal(plateau.touchHistory!.pending!.at, bars[1].time)
 })

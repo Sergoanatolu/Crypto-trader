@@ -8,6 +8,7 @@ import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
 import { edgeAt } from './analysis/hunter'
 import { breakoutMarker } from './analysis/breakoutEvidence'
+import type { TouchHistory } from './analysis/touches'
 import { capturedFacts, type LiveFacts } from './market/facts'
 
 const defaultLayers = { horizontal: true, trends: true, compression: true, consolidation: true, signals: true, minScore: 35, maxLevels: 8 }
@@ -107,6 +108,21 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
           if (left === null || right === null || top === null || bottom === null) return
           ctx.fillStyle = color; ctx.fillRect(Math.max(0, left), top, Math.max(0, Math.min(w, right) - Math.max(0, left)), bottom - top)
         }
+        const drawTouches = (history: TouchHistory | undefined, color: string) => {
+          if (!history) return
+          for (const touch of history.valid) {
+            const px = x(touch.at), py = y(touch.price)
+            if (px === null || py === null || px < 0 || px > w) continue
+            ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI); ctx.fill()
+          }
+          if (history.pending) {
+            const px = x(history.pending.at), py = y(history.pending.price)
+            if (px !== null && py !== null && px >= 0 && px <= w) {
+              ctx.strokeStyle = '#e7a96d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.stroke()
+              label('Тест триває', px + 8, py + 16, '#e7a96d')
+            }
+          }
+        }
         if (!focusedOnly && l.consolidation && r?.consolidation) { const c = r.consolidation; zone(c.start, c.end, c.low, c.high, '#a697de22'); const xx = x(c.start), yy = y(c.high); if (xx !== null && yy !== null) label(`Консолідація ${c.score} · ${c.bars} св.`, xx, yy - 5, '#b6a8ec') }
         const compression = focusedOnly ? focusRow?.structure : r?.compression
         if (l.compression && compression && (compression.score >= 60 || focusRow?.status === 'PRE_BREAKOUT' || focusRow?.status === 'IMMINENT')) {
@@ -122,11 +138,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
           ctx.fillStyle = color + '12'; ctx.fillRect(left, upper, w - left, lower - upper)
           const edge = focused && setup ? setup.direction === 'LONG' ? upper : lower : yy
           line(left, edge, w, edge, color, focused ? 3 : z.score >= 70 ? 2 : 1, broken)
-          if (focused) for (const time of z.touchTimes ?? []) {
-            const point = x(time)
-            if (point === null || point < 0 || point > w) continue
-            ctx.fillStyle = color; ctx.beginPath(); ctx.arc(point, yy, 3, 0, 2 * Math.PI); ctx.fill()
-          }
+          if (focused || focusedOnly) drawTouches(z.touchHistory, color)
           label(`${z.kind === 'high' ? 'Опір' : 'Підтримка'} ${formatPrice(z.price)} · ${z.touches} дот. · ${z.score}${z.roleReversed ? ' · ретест / зміна ролі' : ''}`, left + 6, yy - 4, color)
         }
         if (focusedOnly && l.trends && focusRow?.level.projection) {
@@ -138,10 +150,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
             const first = y(edgeAt(level, dir, level.anchorTime)), last = y(edgeAt(level, dir, until))
             if (left !== null && right !== null && first !== null && last !== null) line(left, first, right, last, color, 2, true)
           }
-          for (const time of level.touchTimes ?? []) {
-            const px = x(time), py = y(edgeAt(level, focusRow.direction, time))
-            if (px !== null && py !== null) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI); ctx.fill() }
-          }
+          drawTouches(level.touchHistory, color)
         }
         if (!focusedOnly && l.trends) for (const t of r?.trends ?? []) {
           const xx = x(t.from), yy = y(t.startPrice), lastX = x(t.to), lastY = y(t.endPrice)
@@ -151,6 +160,7 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
           const projected = yy + (lastY - yy) * (end - xx) / (lastX - xx)
           const color = t.kind === 'high' ? '#e46e76' : '#66c49b'
           line(xx, yy, end, projected, color, 2, true); label(`${t.touches} дот. · ${t.score}`, lastX - 80, lastY - 7, color)
+          drawTouches(t.touchHistory, color)
         }
         const selected = focusRow ?? r?.setups.find((setup) => setup.id === focus)
         if (selected?.scenario) {
@@ -188,6 +198,8 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, focu
     render(); return () => cancelAnimationFrame(animation)
   }, [api, symbol, frame, focusedOnly])
   const selectedMark = focusSetup && breakoutMarker(focusSetup)
+  const history = focusSetup?.level.touchHistory
   return <canvas ref={canvas} className="technical-canvas" aria-hidden="true"
+    data-valid-touches={history?.valid.length} data-pending-touch={history?.pending?.at}
     data-mark-source={selectedMark?.source} data-mark-at={selectedMark?.at} data-mark-price={selectedMark?.price} />
 }

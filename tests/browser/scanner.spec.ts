@@ -63,11 +63,15 @@ test('the strict profile is saved, including a selected scan timeframe', async (
   const frames = page.locator('.hunter-settings fieldset').first()
   await frames.getByRole('checkbox', { name: '3m', exact: true }).check()
   await frames.getByRole('checkbox', { name: '5m', exact: true }).uncheck()
+  await page.getByText('Перевірка дотиків', { exact: true }).click()
+  await page.getByLabel('Мінімальна реакція, ATR', { exact: true }).fill('0.71')
   await page.locator('.hunter-settings > button').first().click()
   await page.reload()
   await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
   await expect(page.locator('.hunter-settings fieldset').first().getByRole('checkbox', { name: '3m', exact: true })).toBeChecked()
   await expect(page.locator('.hunter-settings fieldset').first().getByRole('checkbox', { name: '5m', exact: true })).not.toBeChecked()
+  await page.getByText('Перевірка дотиків', { exact: true }).click()
+  await expect(page.getByLabel('Мінімальна реакція, ATR', { exact: true })).toHaveValue('0.71')
 })
 
 test('API limits are visible and scanning can be cancelled during cooldown', async ({ page, context }) => {

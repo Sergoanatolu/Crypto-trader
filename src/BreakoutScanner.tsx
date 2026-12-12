@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, hunterDefaults, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
-import { frameSeconds, scanFrames } from './analysis/config'
+import { analysisConfig, frameSeconds, scanFrames, touchRanges } from './analysis/config'
 import { appendRecords, readActiveLocks, readRecords, readSignalLock, saveSignalLocks, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import type { Invalidation, SignalLock } from './analysis/signalStability'
 import { decodeRadar, isWarning, radarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
@@ -83,6 +83,7 @@ const rejectionLabels: Record<RadarReason, string> = {
   'direction-swings': 'Локальні мінімуми не зростають або локальні максимуми не знижуються',
   'moving-away': 'Ціна активно віддаляється від рівня',
   'stability-pending': 'Чекаємо другого незалежного оновлення',
+  'touch-geometry': 'Фактичні екстремуми не відповідають геометрії рівня',
 }
 const limitLabels: Record<keyof typeof strictLimits, string> = {
   freshContacts: 'Мінімум свіжих дотиків', trendTouches: 'Мінімум дотиків похилої',
@@ -100,6 +101,12 @@ const limitLabels: Record<keyof typeof strictLimits, string> = {
 const rowReasons = (row: ScanRow) => row.radar?.rejected.length
   ? row.radar.rejected.map((reason) => rejectionLabels[reason]).join(' · ')
   : isWarning(row.status) ? 'Пройшов усі обов’язкові фільтри' : 'Чекаємо живу оцінку підготовки'
+const touchLabels: Record<keyof typeof touchRanges, string> = {
+  touchATRPeriod: 'Період ATR для дотиків, свічок', zoneATR: 'Допуск дотику, ATR', touchTickMultiplier: 'Мінімальний допуск, тіки', touchDepartureATR: 'Повне віддалення, ATR',
+  touchReactionATR: 'Мінімальна реакція, ATR', independentBars: 'Мінімум свічок між тестами',
+  touchGeometry: 'Максимальне середнє відхилення (частка допуску)', trendToleranceATR: 'Допуск тіла до похилої, ATR',
+  maxTrendViolations: 'Максимальна частка порушень похилої',
+}
 function decisionMeasurements(radar: RadarObservation): Partial<Record<keyof typeof requiredFilters, string>> {
   const facts = radar.filterEvidence
   if (!facts) return {}
@@ -138,7 +145,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [radarPolicy, setRadarPolicy] = useSavedState('breakout-hunter-radar-v5', radarDefaults, decodeRadar)
   const [radarDraft, setRadarDraft] = useState(radarPolicy)
   const [legacy] = useSavedState('vanta-scanner-v2', decodeScannerSettings(null), decodeScannerSettings)
-  const [geometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
+  const [geometry, setGeometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
+  const [touchDraft, setTouchDraft] = useState(geometry)
   const [watch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
   const [mode, setMode] = useState<HunterMode>('READY')
@@ -319,7 +327,9 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const measurements = focused?.radar ? decisionMeasurements(focused.radar) : {}
   useEffect(() => {
     if (listMode !== 'signals' || !selected) return
-    if (updatedSelection && (updatedSelection.status !== selected.status || updatedSelection.signalId)) {
+    if (updatedSelection && (updatedSelection.status !== selected.status || updatedSelection.signalId
+      || updatedSelection.level.touchHistory?.valid.length !== selected.level.touchHistory?.valid.length
+      || updatedSelection.level.touchHistory?.pending?.at !== selected.level.touchHistory?.pending?.at)) {
       onSelect(updatedSelection)
     } else if (mode === 'READY' && !focused && !selected.signalId) onSelectMarket(selected.symbol)
   }, [focused, updatedSelection, selected, onSelect, onSelectMarket, listMode, mode])
@@ -423,6 +433,14 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
             }} /></label>)}
         </div>
       </details>
+      <details><summary>Перевірка дотиків</summary>
+        <div className="scanner-filter-grid">
+          {(Object.keys(touchRanges) as (keyof typeof touchRanges)[]).map((key) => <label key={key}>{touchLabels[key]}
+            <input type="number" min={touchRanges[key][0]} max={touchRanges[key][1]} step={key === 'independentBars' || key === 'touchATRPeriod' ? 1 : 'any'} value={touchDraft[key]}
+              onChange={(event) => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) setTouchDraft((old) => ({ ...old, [key]: value })) }} />
+          </label>)}
+        </div>
+      </details>
       {(['frames', 'higherFrames'] as const).map((key) => <fieldset key={key}>
         <legend>{key === 'frames' ? 'Глобальний цикл' : 'Таймфрейми підтвердження рівня'}</legend>
         {scanFrames.map((frame) => <label key={frame}><input type="checkbox" checked={current(key, frame)}
@@ -472,8 +490,12 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               <td>{item.matched}/{item.mature}</td><td>{item.censored}</td><td>{item.unknown}</td></tr>)}</tbody></table>
         </>}
       </details>
-      <button onClick={() => { setPolicy(decodeHunter(draft)); setRadarPolicy(decodeRadar(radarDraft)); setConfiguring(false) }}>Зберегти профіль</button>
-      <button onClick={() => { setDraft(hunterDefaults); setRadarDraft(radarDefaults) }}>Початкові значення</button>
+      <button onClick={() => {
+        setPolicy(decodeHunter(draft)); setRadarPolicy(decodeRadar(radarDraft))
+        const validated = decodeScannerSettings({ config: touchDraft }).config
+        setGeometry(validated); setTouchDraft(validated); setConfiguring(false)
+      }}>Зберегти профіль</button>
+      <button onClick={() => { setDraft(hunterDefaults); setRadarDraft(radarDefaults); setTouchDraft(analysisConfig) }}>Початкові значення</button>
     </div>}
     <div className={`hunter-grid${showList ? '' : ' no-scanner-list'}${showChart ? '' : ' no-chart'}`}>
       <aside className="hunter-list" ref={sidebar} hidden={!showList}>
@@ -510,6 +532,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         <input aria-label="Знайти ситуацію" value={query} placeholder="Пошук за символом" onChange={(e) => { setQuery(e.target.value); setScroll(0) }} />
         {focused && (mode === 'READY' || mode === 'NEAR LEVEL') && <details className="radar-row-decision">
           <summary>Рішення · {focused.symbol}</summary>
+          {focused.level.touchHistory && <p>Підтверджені незалежні дотики {focused.level.touchHistory.valid.length} · атаки {focused.level.touchHistory.attacks.length}
+            {focused.level.touchHistory.pending && ' · тест триває'}</p>}
           {focused.radar ? <>
             <p>{rowReasons(focused)}</p>
             {focused.boundaryType === 'horizontal' && focused.structure?.evidence?.shelf && <p>Горизонтальна полиця · {focused.structure.evidence.shelf.attacks} недавні атаки</p>}

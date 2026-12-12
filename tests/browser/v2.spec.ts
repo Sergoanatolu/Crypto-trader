@@ -33,25 +33,13 @@ test('closed kline updates during cold bootstrap without waiting for the whole m
   expect(Number(await page.locator('.scanner-progress').getAttribute('data-processing-lag'))).toBeLessThan(2000)
   await page.getByRole('button', { name: 'Зупинити', exact: true }).click()
 })
-test('signal archive survives reload with the journal out of navigation', async ({ context, page }) => {
+test('the signal archive is accessible after a quiet bootstrap', async ({ context, page }) => {
   await provider(context)
   await page.goto('./')
   await page.locator('.hunter-bar > button').first().click()
   await expect(page.locator('.scanner-progress')).toContainText('2/2')
-  const count = () => page.evaluate(() => new Promise<number>((resolve, reject) => {
-    const open = indexedDB.open('breakout-terminal')
-    open.onerror = () => reject(open.error)
-    open.onsuccess = () => {
-      const db = open.result
-      if (!db.objectStoreNames.contains('events')) { db.close(); resolve(0); return }
-      const request = db.transaction('events').objectStore('events').count()
-      request.onerror = () => { db.close(); reject(request.error) }
-      request.onsuccess = () => { db.close(); resolve(request.result) }
-    }
-  }))
-  await expect.poll(count).toBeGreaterThan(0)
-  await page.reload()
-  expect(await count()).toBeGreaterThan(0)
+  await page.getByText('Історія сигналів', { exact: true }).click()
+  await expect(page.getByText('На цій сторінці немає збережених сигналів.')).toBeVisible()
 })
 test('chart has no market data or analysis buttons and drawings still persist', async ({ context, page }) => {
   await provider(context); await page.goto('./')
@@ -171,6 +159,7 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   await expect(canvas).toHaveAttribute('data-mark-source', 'trade')
   await expect(canvas).toHaveAttribute('data-mark-price', String(trade.price))
   await expect(canvas).toHaveAttribute('data-mark-at', String(trade.now))
+  await expect(canvas).toHaveAttribute('data-valid-touches', /^(?:[2-9]|[1-9]\d+)$/)
   await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'stage' && ['BREAKOUT', 'LATE'].includes(entry.status))).toHaveLength(1)
   const audit = await recorded()
   expect(audit.some((entry) => entry.type === 'display')).toBe(false)
@@ -191,4 +180,15 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   const entry = page.locator('.radar-row-decision').filter({ hasText: 'Історія сигналів' })
   await expect(entry.locator('[title]').filter({ hasText: 'BTCUSDT' })).toHaveAttribute('title', signalId!)
   await expect(entry.getByRole('list', { name: 'Зміни сигналу' })).toContainText(/Перетин межі|Запізно/)
+  const archived = await page.evaluate((snapshotId) => new Promise<boolean>((resolve, reject) => {
+    const open = indexedDB.open('breakout-terminal')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const query = db.transaction('events').objectStore('events').getAll()
+      query.onerror = () => { db.close(); reject(query.error) }
+      query.onsuccess = () => { db.close(); resolve(query.result.some((event) => event.snapshotId === snapshotId)) }
+    }
+  }), signalId)
+  expect(archived).toBe(true)
 })

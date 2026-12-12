@@ -3,57 +3,50 @@ import { edgeAt } from './hunter.ts'
 import type { Compression, Consolidation, Direction, Pattern, Pivot, Trend, Zone } from './types.ts'
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
 import { bandWidth, clamp, mean, median } from './math.ts'
+import { detectorConfig, detectTouches, touchTolerance } from './touches.ts'
 
-export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: AnalysisConfig = defaults, freshAfter?: number): Trend[] {
+export function trendLines(bars: Bar[], atr: number[], pivots: Pivot[], cfg: AnalysisConfig = defaults, freshAfter?: number, tick = 0, contactAtr = atr): Trend[] {
   const tq = cfg.model.trendQuality
   const result: Trend[] = [], end = bars.length - 1, a = atr.at(-1) ?? 0
   if (!a || end < cfg.minHistory) return result
+  const step = bars[1].time - bars[0].time, touch = detectorConfig(cfg)
   for (const kind of ['high', 'low'] as const) {
     const points = pivots.filter((p) => p.kind === kind && p.index >= end - tq.lookback).slice(-tq.maxPivots)
     const candidates: Trend[] = []
     for (let start = 0; start + 1 < points.length; start++) {
-      const sample = points.slice(start), slopes: number[] = []
+      const sample = points.slice(start, start + 3), slopes: number[] = []
       for (let i = 0; i < sample.length; i++) for (let j = i + 1; j < sample.length; j++) {
         if (sample[j].index - sample[i].index >= cfg.independentBars) slopes.push((sample[j].price - sample[i].price) / (sample[j].index - sample[i].index))
       }
       if (!slopes.length) continue
-      const slope = median(slopes), intercept = median(sample.map((p) => p.price - slope * p.index))
-      const at = (i: number) => intercept + slope * i
-      const touches: Pivot[] = []
-      for (const point of sample) {
-        if (Math.abs(point.price - at(point.index)) > a * cfg.trendToleranceATR) continue
-        const previous = touches.at(-1)
-        if (previous) {
-          if (point.index - previous.index < cfg.independentBars) continue
-          const departed = bars.slice(previous.index + 1, point.index).some((bar, offset) => {
-            const index = previous.index + 1 + offset
-            const distance = kind === 'high' ? at(index) - bar.high : bar.low - at(index)
-            return distance >= (cfg.zoneATR + cfg.touchDepartureATR) * atr[index]
-          })
-          if (!departed) continue
-        }
-        touches.push(point)
+      const from = sample[0].index, origin = bars[from].time
+      const slope = median(slopes), intercept = median(sample.map((p) => p.price - slope * (p.index - from)))
+      const center = (time: number) => intercept + slope * ((time - origin) / step)
+      const at = (index: number) => center(bars[index].time)
+      const activation = Math.max(...sample.map((p) => p.confirmedAt)), knownAt = bars[activation].time + step
+      const width = touchTolerance(contactAtr[activation], tick, touch), sign = kind === 'high' ? 1 : -1
+      if (sample.at(-1)!.index - from < tq.minSpan) continue
+      let breakTime = Infinity, violations = 0, observations = 0
+      for (let i = from; i <= end; i++) {
+        const previous = bars[i - 1], bar = bars[i], through = bar.time + step
+        if (!Number.isFinite(breakTime) && i > activation && previous && sign * (previous.close - center(bar.time)) <= width
+          && sign * (bar.close - center(through)) > width) breakTime = through
+        if (through >= breakTime && freshAfter !== undefined) break
+        const body = sign > 0 ? Math.max(bar.open, bar.close) : Math.min(bar.open, bar.close)
+        if (sign * (body - at(i)) > Math.max(width, contactAtr[i] * cfg.trendToleranceATR)) violations++
+        observations++
       }
-      if (touches.length < 2 || touches.at(-1)!.index - touches[0].index < tq.minSpan || end - touches.at(-1)!.index > tq.maxAge) continue
-      const from = touches[0].index
-      const reactions = touches.flatMap((point) => {
-        const after = bars.slice(point.index + 1, point.confirmedAt + 1)
-        if (!after.length || point.atr <= 0) return []
-        const move = kind === 'high' ? point.price - Math.min(...after.map((bar) => bar.low))
-          : Math.max(...after.map((bar) => bar.high)) - point.price
-        return [Math.max(0, move / point.atr)]
-      })
-      const volumes = touches.flatMap((point) => {
-        const baseline = point.index >= 20 ? mean(bars.slice(point.index - 20, point.index).map((bar) => bar.volume)) : 0
-        return baseline > 0 ? [bars[point.index].volume / baseline] : []
-      })
-      const violations = bars.slice(from).filter((bar, offset) => (kind === 'high' ? Math.max(bar.open, bar.close) - at(from + offset) : at(from + offset) - Math.min(bar.open, bar.close)) > a * cfg.trendToleranceATR).length
-      if (violations / (end - from + 1) > cfg.maxTrendViolations || at(end) <= 0) continue
-      const step = bars[1].time - bars[0].time
-      candidates.push({ id: `${kind}:${touches[0].time}:${sample.at(-1)!.time}`, kind, from: bars[from].time, to: bars[end].time,
-        availableAt: bars[Math.max(...sample.map((p) => p.confirmedAt))].time + step,
-        lastTouchConfirmedAt: bars[touches.at(-1)!.confirmedAt].time + step,
-        startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: touches.length, touchTimes: touches.map((p) => p.time), violations, geometry: Math.max(0, 1 - violations / (end - from + 1) - mean(touches.map((p) => Math.abs(p.price - at(p.index)) / (a * cfg.trendToleranceATR)))) * 100, ageBars: end - touches.at(-1)!.index, score: Math.round(clamp((1 - Math.exp(-touches.length / tq.touchScale)) * tq.touches + Math.min(1, (end - from) / tq.durationBars) * tq.duration + (1 - violations / (end - from + 1)) * tq.geometry + Math.max(0, 1 - (end - touches.at(-1)!.index) / tq.maxAge) * tq.recency)),
+      const history = detectTouches(bars, contactAtr, from, { kind, width, center, knownAt }, touch, tick, step, breakTime)
+      const contacts = history.valid, latest = contacts.at(-1)
+      if (!latest || contacts.length < 2 || latest.at - contacts[0].at < tq.minSpan * step) continue
+      const ageBars = (bars[end].time - latest.at) / step
+      if (ageBars > tq.maxAge || violations / observations > cfg.maxTrendViolations || at(end) <= 0) continue
+      const geometry = Math.max(0, 1 - violations / observations - mean(contacts.map((item) => item.deviation))) * 100
+      const reactions = contacts.map((item) => item.reactionATR), volumes = contacts.flatMap((item) => item.volumeRatio === null ? [] : [item.volumeRatio])
+      candidates.push({ id: `${kind}:${origin}:${sample.map((p) => `${p.time}@${p.price}`).join(',')}`, kind, from: origin, to: bars[end].time,
+        availableAt: knownAt, lastTouchConfirmedAt: latest.confirmedAt, width, touchHistory: history,
+        startPrice: at(from), endPrice: at(end), slope, normalizedSlope: slope / a, touches: contacts.length, touchTimes: contacts.map((p) => p.at), violations, geometry, ageBars,
+        score: Math.round(clamp((1 - Math.exp(-contacts.length / tq.touchScale)) * tq.touches + Math.min(1, (latest.at - origin) / step / tq.durationBars) * tq.duration + geometry / 100 * tq.geometry + Math.max(0, 1 - ageBars / tq.maxAge) * tq.recency)),
         reaction: reactions.length ? 100 * (1 - Math.exp(-mean(reactions) / cfg.model.levelQuality.reactionScaleATR)) : undefined,
         volumeQuality: volumes.length ? 100 * (1 - Math.exp(-mean(volumes) / cfg.model.levelQuality.volumeScale)) : undefined })
     }
@@ -141,12 +134,12 @@ export function hasDirectionalSwings(shape: Compression | null | undefined, dire
     && sign * (shelf.swings[1].price - shelf.swings[0].price) > buffer)
 }
 
-export function shelfPressure(level: Zone, recent: readonly Bar[], pivots: readonly Pivot[], atr: number, step: number) {
+export function shelfPressure(level: Zone, recent: readonly Bar[], pivots: readonly Pivot[], atr: number, step: number, minBars = 2) {
   if (level.projection || !recent.length || !(atr > 0)) return undefined
-  const contacts = [...new Set(level.touchTimes ?? [])].filter((time) => time >= recent[0].time && time <= recent.at(-1)!.time)
+  const contacts = [...new Set(level.touchHistory?.attacks ?? level.touchTimes ?? [])].filter((time) => time >= recent[0].time && time <= recent.at(-1)!.time)
     .sort((a, b) => a - b)
   const independent: number[] = []
-  for (const time of contacts) if (time - (independent.at(-1) ?? -Infinity) >= step * 2) independent.push(time)
+  for (const time of contacts) if (time - (independent.at(-1) ?? -Infinity) >= step * minBars) independent.push(time)
   const attacks = independent.slice(-4)
   if (attacks.length < 3) return undefined
   // Ignore swing extrema preceding the current series of attacks. Keep pivot confirmation causal.
@@ -213,32 +206,22 @@ export function detectCompression(bars: Bar[], atr: number[], pivots: Pivot[], l
   const advance = (series: number[]) => series.slice(1).filter((close, i) => close > series[i]).length / (series.length - 1)
   const directionShare = Math.min(advance(signedCloses), advance(actualCloses))
   const priceApproachATR = median(actualCloses.slice(-3)) - median(actualCloses.slice(0, 3))
-  const shelf = shelfPressure(level, recent, opposite, a, bars[end].time - bars[end - 1].time)
+  const shelf = shelfPressure(level, recent, opposite, a, bars[end].time - bars[end - 1].time, cfg.independentBars)
   return { score, factors, anchors: shelf?.swings.length === 3 ? shelf.swings : opposite.map(({ time, price }) => ({ time, price })), direction, start: recent[0].time, end: bars[end].time, low, high, duration: recent.length, atrRatio, bbRatio, volumeRatio, approachATR, reasons,
     evidence: { pullbacks, rangeRatio, approachATR: drift, directionShare, priceApproachATR, shelf } }
 }
 
-export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults): Consolidation | null {
+export function detectConsolidation(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig = defaults, tick = 0, contactAtr = atr): Consolidation | null {
   const window = bars.slice(-cfg.consolidationWindow), a = atr.at(-1) ?? 0
   if (window.length < cfg.minConsolidationBars || !a) return null
   // Fit on the first 75%; reserve the final bars to classify an actual exit.
   const fit = window.slice(0, Math.floor(window.length * cfg.model.consolidation.fitFraction))
   const low = Math.min(...fit.map((b) => b.low)), high = Math.max(...fit.map((b) => b.high)), width = high - low
   if (width <= 0 || width / a > cfg.maxRangeATR) return null
-  const count = (kind: 'high' | 'low') => {
-    let last = -cfg.independentBars, armed = true
-    const times: number[] = []
-    window.forEach((bar, i) => {
-      const distance = kind === 'high' ? high - bar.high : bar.low - low
-      if (distance >= a * (cfg.zoneATR + cfg.touchDepartureATR)) armed = true
-      if (armed && Math.abs(distance) <= a * cfg.zoneATR) {
-        armed = false
-        if (i - last >= cfg.independentBars) { times.push(bar.time); last = i }
-      }
-    })
-    return times
-  }
-  const highTimes = count('high'), lowTimes = count('low')
+  const step = frameSeconds(frame), contactCfg = detectorConfig(cfg)
+  const count = (kind: 'high' | 'low') => detectTouches(bars, contactAtr, bars.length - window.length,
+    { kind, width: touchTolerance(contactAtr.at(-1) ?? a, tick, contactCfg), center: () => kind === 'high' ? high : low, knownAt: window.at(-1)!.time + step }, contactCfg, tick, step)
+  const highTimes = count('high').valid.map((touch) => touch.at), lowTimes = count('low').valid.map((touch) => touch.at)
   const touchesHigh = highTimes.length, touchesLow = lowTimes.length
   const contained = window.filter((b) => b.close >= low && b.close <= high).length / window.length
   const drift = Math.abs(fit.at(-1)!.close - fit[0].open) / width

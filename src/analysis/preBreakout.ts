@@ -244,6 +244,7 @@ export class PreBreakoutMonitor {
     const contacts = row.level.evidence
     if (!contacts || contacts.validContacts < (row.boundaryType === 'trend' ? Math.max(limits.trendTouches, hunter.minTouches) : hunter.minTouches)) rejected.push('contact-history')
     if (contacts && contacts.freshContacts < limits.freshContacts) rejected.push('stale-contacts')
+    if (contacts?.geometryValid !== true) rejected.push('touch-geometry')
     const widthATR = contacts?.widthATR ?? (row.level.high - row.level.low) / d.atr
     if (widthATR > limits.widthATR) rejected.push('wide-level')
     if (structuralQuality.coverage === null || structuralQuality.coverage < limits.qualityCoverage) rejected.push('quality-coverage')

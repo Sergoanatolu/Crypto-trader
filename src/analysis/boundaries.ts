@@ -5,6 +5,7 @@ import { crossedBoundary, edgeAt } from './hunter.ts'
 import { mean } from './math.ts'
 import type { Consolidation, Zone } from './types.ts'
 import { confirmedCandleMark, priceDrivesTrendCross } from './breakoutEvidence.ts'
+import { detectorConfig, detectTouches, touchTolerance } from './touches.ts'
 
 export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: AnalysisConfig, minBuffer = 0): Zone {
   const step = frameSeconds(zone.frame)
@@ -66,35 +67,35 @@ export function trackBoundary(zone: Zone, bars: Bar[], atr: number[], cfg: Analy
     distanceATR: Math.abs(price - edge) / (atr.at(-1) || 1) }
 }
 
-export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig, tick: number, trackDistance = 0, tickBuffer = 0) {
+export function rangeBoundaries(bars: Bar[], atr: number[], frame: string, cfg: AnalysisConfig, tick: number, trackDistance = 0, tickBuffer = 0, contactAtr = atr) {
   const step = frameSeconds(frame), result: { range: Consolidation; zone: Zone }[] = []
   const decision = bars.at(-1)!.time + step, price = bars.at(-1)!.close
+  const contactCfg = detectorConfig(cfg)
   // Only complete windows can propose boundaries. Anchor the cadence in exchange
   // time so a sliding cache or a browser restart cannot shift a formation ID.
   for (let i = Math.max(cfg.consolidationWindow - 1, bars.length - cfg.model.lifecycle.activeBars - 1); i < bars.length; i++) {
     if (Math.floor(bars[i].time / step) % 4 !== 0) continue
     const start = i + 1 - cfg.consolidationWindow
-    const range = detectConsolidation(bars.slice(start, i + 1), atr.slice(start, i + 1), frame, cfg)
+    const range = detectConsolidation(bars.slice(start, i + 1), atr.slice(start, i + 1), frame, cfg, tick, contactAtr.slice(start, i + 1))
     if (!range || range.status !== 'CONSOLIDATION') continue
-    const tolerance = Math.max(tick, atr[i] * cfg.zoneATR)
+    const tolerance = touchTolerance(contactAtr[i], tick, contactCfg)
     for (const kind of ['high', 'low'] as const) {
-      const center = range[kind], touches = kind === 'high' ? range.touchesHigh : range.touchesLow
+      const center = range[kind]
       if (Math.abs(price - center) > Math.max(trackDistance, atr.at(-1)! * (cfg.model.radar.watchATR + 1))) continue
       const createdAt = bars[i].time + step
       const zone = trackBoundary({
         id: `${frame}:range:${kind}:${createdAt}`, frame, kind, originalKind: kind, price: center,
         low: center - tolerance, high: center + tolerance, createdAt, anchorTime: range.start,
-        lastTouch: (kind === 'high' ? range.highTimes : range.lowTimes)?.at(-1) ?? range.start, touches, reactions: touches, score: range.score, volumeRatio: 0,
+        lastTouch: range.start, touches: 0, reactions: 0, score: range.score, volumeRatio: 0,
         breakTime: null, confirmedAt: null, roleReversed: false, status: 'CONSOLIDATION',
-        distancePct: 0, distanceATR: 0, touchTimes: kind === 'high' ? range.highTimes : range.lowTimes,
+        distancePct: 0, distanceATR: 0,
       }, bars, atr, cfg, tick * tickBuffer)
-      const touchTimes = new Set(zone.touchTimes)
-      const volumeSamples = bars.slice(start, i + 1).flatMap((bar, index) => {
-        const absolute = start + index
-        if (absolute < 20 || !touchTimes.has(bar.time)) return []
-        const baseline = mean(bars.slice(absolute - 20, absolute).map((item) => item.volume))
-        return baseline > 0 ? [bar.volume / baseline] : []
-      })
+      zone.touchHistory = detectTouches(bars, contactAtr, start, { kind, width: tolerance, center: () => center, knownAt: createdAt },
+        contactCfg, tick, step, zone.breakTime ?? Infinity)
+      zone.touchTimes = zone.touchHistory.valid.map((touch) => touch.at)
+      zone.lastTouch = zone.touchTimes.at(-1) ?? range.start
+      zone.touches = zone.reactions = zone.touchTimes.length
+      const volumeSamples = zone.touchHistory.valid.flatMap((touch) => touch.volumeRatio === null ? [] : [touch.volumeRatio])
       zone.volumeRatio = volumeSamples.length ? mean(volumeSamples) : 0
       if (decision - createdAt > cfg.model.lifecycle.activeBars * step || zone.status === 'INVALIDATED') continue
       if (result.some((item) => item.zone.kind === kind && item.zone.low <= zone.high && zone.low <= item.zone.high)) continue

@@ -4,6 +4,8 @@ import { frameSeconds, type AnalysisConfig } from './config.ts'
 import { edgeAt, recentEventMs } from './hunter.ts'
 import { mean } from './math.ts'
 import type { ScanRow, Status, Zone } from './types.ts'
+import { detectorConfig, detectTouches, touchATRSeries, type TouchConfig } from './touches.ts'
+import { withLevelQuality } from './levelQuality.ts'
 
 export type Invalidation = 'structure-broken' | 'structure-lost' | 'projection-expired' | 'returned-through-zone' | 'episode-expired'
 type HistoryEntry = { at: number; status: Status; score: number | null; mark?: MarketMark; reason?: Invalidation; confirmed: boolean }
@@ -11,6 +13,7 @@ export type SignalLock = {
   id: string; observedAt: number; initial: ScanRow; initialReasons: string[]; current: HistoryEntry; history: HistoryEntry[]
   boundary: Zone; cursor: number; close: number; misses: number; departed: boolean; closes: number; expires: number
   rules: { breakATR: number; confirmCloses: number; confirmRVOL: number; falseBars: number; tickBuffer: number }
+  touchRules?: TouchConfig & { geometry: number; period: number }
 }
 const signOf = (row: ScanRow) => row.direction === 'LONG' ? 1 : -1
 const terminal = (status: Status) => status === 'INVALIDATED' || status === 'FALSE_BREAKOUT'
@@ -114,7 +117,8 @@ export class SignalStability {
       misses: 0, departed: false, closes: boundary.confirmation?.closes ?? 0,
       expires: Math.max(closedAt, boundary.breakTime ?? 0) + frameSeconds(row.frame) * config.model.lifecycle.activeBars,
       rules: { breakATR: config.breakATR, confirmCloses: config.confirmCloses, confirmRVOL: config.confirmRVOL,
-        falseBars: config.model.lifecycle.falseBars, tickBuffer } }
+        falseBars: config.model.lifecycle.falseBars, tickBuffer },
+      touchRules: { ...detectorConfig(config), geometry: config.touchGeometry, period: config.touchATRPeriod } }
     this.add(record)
     this.dirty.set(id, record)
     return record
@@ -137,6 +141,7 @@ export class SignalStability {
     if (!record.boundary.breakMark && mark && !row.level.geometricCross) {
       record.boundary.breakMark = structuredClone(mark)
       record.boundary.breakTime = mark.at / 1000
+      if (record.boundary.touchHistory) record.boundary.touchHistory.pending = undefined
       this.update(record, { at: now, status: row.status, score: scoreOf(row), mark, confirmed: false })
     } else if (!record.boundary.breakMark && updateApproach) {
       this.update(record, { at: now, status: row.status, score: scoreOf(row), confirmed: false })
@@ -148,7 +153,40 @@ export class SignalStability {
   }
 
   invalidate(record: SignalLock, reason: Invalidation, at: number) {
+    if (record.boundary.touchHistory) record.boundary.touchHistory.pending = undefined
     this.update(record, { at, status: 'INVALIDATED', reason, score: record.current.score, confirmed: record.current.confirmed })
+  }
+
+  refreshTouches(record: SignalLock, bars: Bar[], atr: number[], cfg: AnalysisConfig) {
+    const zone = record.boundary, latest = bars.at(-1), rules = record.touchRules
+    if (!latest || !rules || zone.breakTime !== null || terminal(record.current.status) || !zone.touchHistory) return
+    const step = frameSeconds(zone.frame), decision = latest.time + step
+    if (decision <= record.cursor || bars[0].time > zone.anchorTime) return
+    const sign = signOf(record.initial), width = (zone.high - zone.low) / 2
+    const center = (time: number) => edgeAt(zone, record.initial.direction, time) - sign * width
+    const start = bars.findIndex((bar) => bar.time >= zone.anchorTime)
+    let stopAt = zone.projection ? zone.projection.until + step : Infinity
+    for (let i = Math.max(1, start); i < bars.length; i++) {
+      if (bars[i].time < record.cursor) continue
+      const edge = center(bars[i].time + step) + sign * width
+      if (sign * (bars[i].close - edge) > 0) { stopAt = Math.min(stopAt, bars[i].time + step); break }
+    }
+    const contactAtr = rules.period && rules.period !== cfg.touchATRPeriod ? touchATRSeries(bars, rules.period) : atr
+    const observed = detectTouches(bars, contactAtr, start, { kind: zone.originalKind, width, center, knownAt: zone.createdAt },
+      rules, record.initial.tickSize ?? 0, step, stopAt <= decision ? stopAt : Infinity)
+    const prior = zone.touchHistory.valid, last = prior.at(-1)?.at ?? -Infinity
+    const valid = [...prior, ...observed.valid.filter((touch) => touch.at > last && touch.confirmedAt > record.cursor)]
+    const attacks = [...new Set([...zone.touchHistory.attacks, ...observed.attacks.filter((at) => at >= record.cursor)])]
+    const deviation = mean(valid.map((touch) => touch.deviation)), quality = cfg.model.levelQuality
+    record.boundary = withLevelQuality({ ...zone, touchHistory: { valid, attacks, pending: observed.pending },
+      touchTimes: valid.map((touch) => touch.at), touches: valid.length, reactions: valid.length, lastTouch: valid.at(-1)?.at ?? zone.lastTouch,
+      evidence: { validContacts: valid.length, freshContacts: valid.filter((touch) => decision - touch.at <= cfg.compressionWindow * step).length,
+        widthATR: 2 * width / (atr.at(-1) || 1), geometryValid: valid.length > 0 && deviation <= rules.geometry } }, cfg, {
+      touches: 100 * (1 - Math.exp(-valid.length / quality.touchScale)),
+      reaction: valid.length ? 100 * (1 - Math.exp(-mean(valid.map((touch) => touch.reactionATR)) / quality.reactionScaleATR)) : null,
+      geometry: valid.length ? 100 * (1 - deviation) : null,
+    })
+    this.dirty.set(record.id, record)
   }
 
   priceInvalidation(record: SignalLock, price: number, at: number) {
@@ -187,6 +225,7 @@ export class SignalStability {
         && priceDrivesTrendCross(zone, row.direction, previous, bar.close, bar.time, time, buffer)) {
         zone.breakTime = time
         zone.breakMark = confirmedCandleMark(bar.time, time, bar.close)
+        if (zone.touchHistory) zone.touchHistory.pending = undefined
         this.update(record, { at, status: 'BREAKOUT', score: null, mark: zone.breakMark, confirmed: true })
       }
       if (zone.breakTime === null) continue

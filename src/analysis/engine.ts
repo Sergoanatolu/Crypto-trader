@@ -6,10 +6,11 @@ import { scenario } from './context.ts'
 import type { Bar } from '../levels.ts'
 import type { AnalysisInput, Report, Setup, Zone } from './types.ts'
 import { analysisConfig as defaults, frameSeconds, type AnalysisConfig } from './config.ts'
-import { atrSeries, clamp, confirmedPivots, relativeVolume, validateBars } from './math.ts'
+import { atrSeries, clamp, confirmedPivots, mean, relativeVolume, validateBars } from './math.ts'
 import { horizontalLevels } from './horizontal.ts'
 import { compressionContext, detectCompression, detectConsolidation, trendLines } from './formations.ts'
 import { priceDrivesTrendCross } from './breakoutEvidence.ts'
+import { touchATRSeries } from './touches.ts'
 
 export { scoreFactors } from './scoring.ts'
 
@@ -27,7 +28,7 @@ function closedHigherLevels(bars: Bar[], frame: string, decisionTime: number, cf
   let levels: Zone[] | null = null
   if (safe.length >= cfg.minHistory && !validateBars(safe, seconds).length) {
     const atr = atrSeries(safe, cfg.atrPeriod)
-    levels = horizontalLevels(safe, atr, confirmedPivots(safe, atr, cfg), frame, cfg, tickSize)
+    levels = horizontalLevels(safe, atr, confirmedPivots(safe, atr, cfg), frame, cfg, tickSize, 0, touchATRSeries(safe, cfg.touchATRPeriod))
       .filter((zone) => zone.status !== 'INVALIDATED')
   }
   htfCache.set(bars, { config: cfg, frame, tickSize, end, levels })
@@ -42,6 +43,7 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   if (bars.length < cfg.minHistory) report.issues.push('Insufficient closed OHLCV')
   if (report.issues.length) return report
   const atr = atrSeries(bars, cfg.atrPeriod), a = atr.at(-1)!, pivots = confirmedPivots(bars, atr, cfg)
+  const contactAtr = touchATRSeries(bars, cfg.touchATRPeriod)
   if (a <= 0) { report.issues.push('ATR unavailable'); return report }
   const decision = report.asOf + step, price = bars.at(-1)!.close
   report.atr = a
@@ -64,9 +66,9 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     && Math.max(item.low, zone.low - a * 0.5) <= Math.min(item.high, zone.high + a * 0.5)))
     .map((item) => item.frame)
   const attachHTF = (zone: Zone) => withLevelQuality(zone, cfg, { higherFrame: !higher.length ? null : matching(zone).length ? 100 : 0 })
-  report.levels = horizontalLevels(bars, atr, pivots, frame, cfg, tickSize, tickBuffer).map(attachHTF)
-  report.trends = trendLines(bars, atr, pivots, cfg, input.earlyTracking ? decision - step * cfg.model.radar.projectionBars : undefined)
-  report.consolidation = detectConsolidation(bars, atr, frame, cfg)
+  report.levels = horizontalLevels(bars, atr, pivots, frame, cfg, tickSize, tickBuffer, contactAtr).map(attachHTF)
+  report.trends = trendLines(bars, atr, pivots, cfg, input.earlyTracking ? decision - step * cfg.model.radar.projectionBars : undefined, tickSize, contactAtr)
+  report.consolidation = detectConsolidation(bars, atr, frame, cfg, tickSize, contactAtr)
   const policy = input.hunterPolicy ?? hunterDefaults
   const boundaries: [Zone, BoundaryType, number?][] = report.levels.map((zone) => [zone, 'horizontal'])
   const compressionInputs = compressionContext(bars, atr, pivots, cfg)
@@ -77,16 +79,14 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   }
   const add = (zone: Zone, boundaryType: BoundaryType, rangeScore = 0) => {
     const edge = edgeAt(zone, zone.originalKind === 'high' ? 'LONG' : 'SHORT', decision)
-    let last = -Infinity, freshContacts = 0, validContacts = 0
-    for (const touch of [...new Set(zone.touchTimes)].sort((x, y) => x - y)) {
-      if (touch >= decision || touch < zone.anchorTime || touch - last < cfg.independentBars * step) continue
-      last = touch; validContacts++
-      if (decision - touch <= cfg.compressionWindow * step) freshContacts++
-    }
-    zone = { ...zone, evidence: { validContacts, freshContacts, widthATR: (zone.high - zone.low) / a },
+    const contacts = zone.touchHistory?.valid.filter((touch) => touch.confirmedAt <= decision) ?? []
+    const freshContacts = contacts.filter((touch) => decision - touch.at <= cfg.compressionWindow * step).length
+    const geometryValid = contacts.length > 0 && mean(contacts.map((touch) => touch.deviation)) <= cfg.touchGeometry
+    zone = { ...zone, evidence: { validContacts: contacts.length, freshContacts, widthATR: (zone.high - zone.low) / a, geometryValid },
       distancePct: Math.abs(price - edge) / price * 100, distanceATR: Math.abs(price - edge) / a }
     if (zone.status === 'INVALIDATED') { rejectModel(zone.id, 'invalid-level'); return }
     if (zone.touches < cfg.minTouches) { rejectModel(zone.id, 'touches'); return }
+    if (!geometryValid) { rejectModel(zone.id, 'touch-geometry'); return }
     if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) { rejectModel(zone.id, 'already-crossed'); return }
     if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
       rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range'); return
@@ -118,12 +118,14 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     if (isPreBreakout(result) && reasons.length === 0) result.status = 'READY'
     report.setups.push(result)
   }
-  for (const { range, zone } of rangeBoundaries(bars, atr, frame, cfg, tickSize, input.earlyTracking ? price * 0.04 : 0, tickBuffer)) {
+  for (const { range, zone } of rangeBoundaries(bars, atr, frame, cfg, tickSize, input.earlyTracking ? price * 0.04 : 0, tickBuffer, contactAtr)) {
+    const touches = zone.touchHistory?.valid ?? []
     const scored = attachHTF(withLevelQuality(zone, cfg, {
-      touches: (1 - Math.exp(-zone.touches / 2)) * 100,
-      reaction: (range.contained ?? 0) * 100,
+      touches: (1 - Math.exp(-zone.touches / cfg.model.levelQuality.touchScale)) * 100,
+      reaction: touches.length ? (1 - Math.exp(-mean(touches.map((touch) => touch.reactionATR)) / cfg.model.levelQuality.reactionScaleATR)) * 100 : null,
       volume: zone.volumeRatio > 0 ? 100 * (1 - Math.exp(-zone.volumeRatio / cfg.model.levelQuality.volumeScale)) : null,
-      geometry: range.score, recency: 100 * (1 - (decision - zone.createdAt) / (step * cfg.model.lifecycle.activeBars + step)),
+      geometry: touches.length ? 100 * (1 - mean(touches.map((touch) => touch.deviation))) : null,
+      recency: 100 * (1 - (decision - zone.createdAt) / (step * cfg.model.lifecycle.activeBars + step)),
       duration: Math.min(100, range.bars / cfg.consolidationWindow * 100),
     }))
     boundaries.push([scored, 'range', range.score])
@@ -131,16 +133,15 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
   for (const trend of report.trends) {
     if ((trend.geometry ?? 0) < policy.minTrendGeometry) { rejectModel(`${frame}:trend:${trend.id}`, 'geometry'); continue }
     const kind = trend.kind, createdAt = trend.availableAt ?? trend.from
-    const activationIndex = Math.max(0, Math.round((createdAt - bars[0].time) / step) - 1)
-    const width = Math.max(tickSize, atr[activationIndex] * cfg.zoneATR)
+    const width = trend.width ?? 0
     if (!(width > 0)) { rejectModel(`${frame}:trend:${trend.id}`, 'invalid-level'); continue }
     const zone: Zone = {
-      id: `${frame}:trend:${trend.id}`, price: trend.endPrice, low: trend.endPrice - width, high: trend.endPrice + width,
+      id: `${frame}:trend:${trend.id}`, price: trend.startPrice, low: trend.startPrice - width, high: trend.startPrice + width,
       kind, originalKind: kind, createdAt, anchorTime: trend.from,
-      lastTouch: trend.touchTimes?.at(-1) ?? trend.from, touches: trend.touches, touchTimes: trend.touchTimes,
+      lastTouch: trend.touchTimes?.at(-1) ?? trend.from, touches: trend.touches, touchTimes: trend.touchTimes, touchHistory: trend.touchHistory,
       reactions: trend.touches, volumeRatio: 0, score: trend.score, status: 'APPROACHING', roleReversed: false,
       breakTime: null, confirmedAt: null, distancePct: 0, distanceATR: 0, frame,
-      projection: { at: trend.to, perSecond: trend.slope / step,
+      projection: { at: trend.from, perSecond: trend.slope / step,
         until: (input.earlyTracking ? trend.lastTouchConfirmedAt ?? createdAt : trend.to) + step * cfg.model.radar.projectionBars, geometry: trend.geometry ?? 0 },
     }
     const tracked = trackBoundary(zone, bars, atr, cfg, tickSize * tickBuffer)

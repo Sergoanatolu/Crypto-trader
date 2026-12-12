@@ -17,6 +17,7 @@ export const analysisConfig = {
   model: modelConfig,
   history: 499, minHistory: 60, atrPeriod: 14, pivotRadius: 3,
   zoneATR: 0.25, independentBars: 3, touchDepartureATR: 0.5, reactionATR: 0.8,
+  touchATRPeriod: 14, touchTickMultiplier: 1, touchReactionATR: 0.55, touchGeometry: 0.65,
   breakATR: 0.1, confirmCloses: 2, confirmRVOL: 1.5,
   nearATR: 1.5, maxAge: 300, minLevelScore: 35,
   maxLevels: 8, minTouches: 2, trendToleranceATR: 0.6,
@@ -27,6 +28,10 @@ export const analysisConfig = {
   requestSpacingMs: 80, cyclePauseMs: 15000, staleMs: 180000,
 }
 export type AnalysisConfig = typeof analysisConfig
+export const touchRanges = {
+  touchATRPeriod: [2, 100], zoneATR: [0.05, 2], touchTickMultiplier: [1, 20], touchDepartureATR: [0.05, 5], touchReactionATR: [0.05, 5],
+  independentBars: [1, 100], touchGeometry: [0.05, 1], trendToleranceATR: [0.05, 3], maxTrendViolations: [0.01, 0.5],
+} as const
 export const extraFactorLabels: Record<string, string> = { liquidity: 'Ліквідність', freeSpace: 'Вільний простір', marketContext: 'Ринковий контекст', flow: 'OI / CVD' }
 export const factorLabels: Record<string, string> = { level: 'Якість рівня', compression: 'Підтиснення', distance: 'Відстань', volume: 'Динаміка обсягу', volatility: 'Стиснення ATR', confluence: 'Старший таймфрейм' }
 export function frameSeconds(frame: string) {

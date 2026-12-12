@@ -25,7 +25,7 @@ const candidate = (direction: ScanRow['direction'] = 'LONG'): ScanRow => {
       originalKind: direction === 'LONG' ? 'high' : 'low', createdAt: time / 1000, anchorTime: time / 1000 - 900,
       lastTouch: time / 1000 - 300, touches: 4, reactions: 4, volumeRatio: 1, score: 98, status: 'WATCHING',
       roleReversed: false, breakTime: null, confirmedAt: null, distancePct: 0.4, distanceATR: 0.8, frame: '5m',
-      evidence: { validContacts: 4, freshContacts: 3, widthATR: 0.3 },
+      evidence: { validContacts: 4, freshContacts: 3, widthATR: 0.3, geometryValid: true },
       qualityFactors: [{ name: 'geometry', value: 98, weight: 100, contribution: 98 }] },
   }
   return { ...row, scenario: scenario(row, [], undefined, 0.1, { high: 102, low: 98 }) }
@@ -238,4 +238,16 @@ test('strict mode never lets a high score replace a mandatory filter', () => {
   assert.equal(weak.stage, 'APPROACHING')
   assert.equal(decodeRadar({ strict: false, limits: { runwayATR: 0 } }).strict, true)
   assert.equal(decodeRadar({ limits: { runwayATR: 0 } }).limits.runwayATR, 0.25)
+})
+
+test('a high ranking cannot admit a level with missing or incompatible touch geometry', () => {
+  for (const geometryValid of [undefined, false]) {
+    const row = candidate(), monitor = new PreBreakoutMonitor()
+    row.level.evidence!.geometryValid = geometryValid
+    const first = quote(100.15, 500), second = quote(100.15, 1000)
+    monitor.observe(row, first, undefined, first.at, settings, radarDefaults)
+    const checked = monitor.observe(row, second, first, second.at, settings, radarDefaults)!.observation
+    assert.ok(checked.rejected.includes('touch-geometry'))
+    assert.equal(checked.stage, 'APPROACHING')
+  }
 })
