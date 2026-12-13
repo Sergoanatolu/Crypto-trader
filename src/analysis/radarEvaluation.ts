@@ -97,7 +97,8 @@ function measurements(warnings: Warning[], references: Reference[], minutes: Bar
 
 export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: AnalysisConfig = analysisConfig,
   hunter: HunterPolicy = hunterDefaults, policies: RadarPolicy[] = [radarDefaults, { ...radarDefaults, strict: false }],
-  options?: { weeklyAt?: (at: number) => AnalysisInput['weekly']; from?: number; windows?: number[]; funding?: Funding[] }) {
+  options?: { weeklyAt?: (at: number) => AnalysisInput['weekly']; from?: number; windows?: number[]; funding?: Funding[];
+    activityAt?: (at: number) => Pick<ScanRow, 'change' | 'peakChange' | 'tradeCount' | 'gainerPct' | 'marketObservedAt' | 'quoteVolume'> | undefined }) {
   if (minutes.length < 2 || minutes.some((bar, index) => index > 0 && bar.time - minutes[index - 1].time !== 60)) {
     throw new Error('Continuous one-minute OHLCV is required')
   }
@@ -173,6 +174,7 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
     }
     const event = { symbol: input.symbol, source: 'replay' as const, at, price: bar.close,
       wick: { time: openAt, high: bar.high, low: bar.low } }
+    const activity = candidates.length ? options?.activityAt?.(at) : undefined
     for (const row of candidates) {
       const id = episodeId(row)
       if (references.has(id)) continue
@@ -190,7 +192,8 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
       const current = input.structureWindows && row.weeklyContext
         ? minutePressure(row, minutes.slice(Math.max(0, index - 179), index + 1), at / 1000, input.structureWindows, config) : row
       for (const [version, monitor] of monitors.entries()) {
-        const result = monitor.observe(current, event, previous, at, hunter, policies[version], !beforeActivation.has(id))
+        const model = activity && policies[version].selection.enabled ? { ...current, ...activity } : current
+        const result = monitor.observe(model, event, previous, at, hunter, policies[version], !beforeActivation.has(id))
         if (version === 0 && row.weeklyContext && row.boundaryType === 'horizontal'
           && result?.observation.nearEligible && !watches.has(id) && at >= firstEligible && at < through) {
           watches.set(id, { id, at, score: result.observation.score, stage: 'NEAR LEVEL', direction: row.direction,
@@ -226,12 +229,19 @@ export function evaluateRadar(input: AnalysisInput, minutes: Bar[], cfg: Analysi
     measurements([...warnings.values()], [...references.values()], minutes, { from, through })
   const controlReferences = [...references.values()].filter((item) => item.from >= middle && item.through <= through)
   const successful = controlReferences.filter((item) => item.through + 9 * minute <= through && success(item, minutes, 10) === true)
+  const breakoutAudit = options?.activityAt ? [...references.values()].filter((item) => item.from >= start
+    && item.through + 9 * minute <= through && success(item, minutes, 10) === true).map((item) => {
+    const decision = leadingDecisions.get(item.id)
+    return { id: item.id, at: item.from, level: item.row.level.price, touches: item.row.level.touches,
+      direction: item.direction, boundary: item.boundary, observed: decision?.at, reasons: decision?.reasons,
+      activity: decision && options.activityAt?.(decision.at) }
+  }) : undefined
   const beforeCross = (items: Reference[]) => {
     const decisions = items.flatMap((item) => leadingDecisions.get(item.id) ?? [])
     return { references: items.length, withoutDecision: items.length - decisions.length, filters: summarizeDecisions(decisions) }
   }
   return { from: start, split: middle, through, minutes: minutes.length,
-    weeklyWatch: report(watches, start, through),
+    weeklyWatch: report(watches, start, through), breakoutAudit,
     settings: policies, diagnostics: diagnostics.map(([training, validation]) => ({ training: summarizeDecisions(training.values()), validation: summarizeDecisions(validation.values()) })),
     beforeCrossingValidation: { all: beforeCross(controlReferences), successful: beforeCross(successful) },
     versions: warningSets.map((warnings, version) => ({

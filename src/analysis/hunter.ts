@@ -1,9 +1,9 @@
 import { frameSeconds, type AnalysisConfig } from './config.ts'
 import { clamp } from './math.ts'
-import { weeklyContacts } from './weeklyTests.ts'
+import { testedLevel, weeklyContacts } from './weeklyTests.ts'
 import type { Direction, Factor, ScanRow, Setup, Zone } from './types.ts'
 
-export const hunterModes = ['NEAR LEVEL', 'READY', 'BREAKOUT', 'RETEST'] as const
+export const hunterModes = ['LEVELS', 'NEAR LEVEL', 'READY', 'BREAKOUT', 'RETEST'] as const
 export type HunterMode = typeof hunterModes[number]
 export type BoundaryType = 'horizontal' | 'trend' | 'range'
 export const boundaryNames: Record<BoundaryType, string> = {
@@ -18,10 +18,11 @@ export const hunterDefaults = {
   frames: ['5m'], higherFrames: ['15m', '1H', '4H'],
 }
 export type HunterPolicy = typeof hunterDefaults
+export const scannerHunterDefaults = { ...hunterDefaults, minVolume: 100_000_000 }
 export const hunterPolicyKey = 'breakout-hunter-v4'
 export function decodeHunter(input: unknown): HunterPolicy {
   const saved = input && typeof input === 'object' ? input as Partial<HunterPolicy> : {}
-  const result = { ...hunterDefaults }
+  const result = { ...scannerHunterDefaults }
   for (const key of Object.keys(result) as (keyof HunterPolicy)[]) {
     const value = saved[key]
     if (key === 'frames' || key === 'higherFrames') {
@@ -35,11 +36,13 @@ export function decodeHunter(input: unknown): HunterPolicy {
       if (['minTouches', 'falseBars', 'activeBars', 'confirmations', 'minHistoryBars'].includes(key)) result[key] = Math.max(1, Math.floor(result[key]))
     }
   }
+  result.minTouches = Math.max(3, result.minTouches)
+  result.minVolume = Math.max(scannerHunterDefaults.minVolume, result.minVolume)
   return result
 }
 export function readHunter() {
   try { return decodeHunter(JSON.parse(localStorage.getItem(hunterPolicyKey) ?? 'null')) }
-  catch { return hunterDefaults }
+  catch { return scannerHunterDefaults }
 }
 export const applyHunter = (cfg: AnalysisConfig, policy: HunterPolicy): AnalysisConfig => ({
   ...cfg, confirmRVOL: policy.rvol, confirmCloses: policy.confirmations, breakATR: policy.bufferATR,
@@ -145,10 +148,19 @@ export function dataCurrent(row: ScanRow, now: number) {
   return row.dataQuality !== 'repairing' && now <= (row.freshUntil ?? row.checkedAt + frameSeconds(row.frame) * 1000)
 }
 
+export function scannerLevel(row: ScanRow, policy: HunterPolicy, cfg: AnalysisConfig, now: number) {
+  return !!row.weeklyContext && row.weeklyContext.complete === true && dataCurrent(row, now)
+    && row.boundaryType === 'horizontal' && row.levelScore >= policy.minNearQuality
+    && isPreBreakout(row) && !row.stabilityModelMissing && row.radar?.crossedAt === undefined
+    && beforeBoundaryCenter(row, row.livePrice ?? row.price, now / 1000)
+    && testedLevel(row.level, now / 1000, row.weeklyContext.hours, cfg, Math.max(3, policy.minTouches), policy.minHistoryBars)
+}
+
 export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
   if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < policy.minTouches
     || row.level.geometricCross || row.level.swept) return null
-  if (row.weeklyContext && weeklyContacts(row.level, now / 1000, row.weeklyContext.hours).length < policy.minTouches) return null
+  if (row.weeklyRequired && !row.weeklyContext?.complete) return null
+  if (row.weeklyContext && weeklyContacts(row.level, now / 1000, row.weeklyContext.hours).length < Math.max(3, policy.minTouches)) return null
   const price = row.livePrice ?? row.price
   const edge = edgeAt(row.level, row.direction, now / 1000)
   const outside = row.direction === 'LONG' ? price > edge : price < edge

@@ -1,12 +1,16 @@
 import { mockWorkerSockets } from './workerSockets'
 import { test, expect, type BrowserContext, type WebSocketRoute } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { aggregateClosed, structureFromMinutes, structureWindows } from '../../src/analysis/weeklyStructure'
 import { analysisConfig } from '../../src/analysis/config'
 import { analyzeMarket } from '../../src/analysis/engine'
-import { beforeBoundaryCenter, edgeAt, hunterDefaults, isPreBreakout } from '../../src/analysis/hunter'
+import { beforeBoundaryCenter, hunterDefaults, isPreBreakout } from '../../src/analysis/hunter'
 import { crossedInBars, episodeId, priorImpulse } from '../../src/analysis/preBreakout'
 import type { Bar } from '../../src/levels'
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/btcusdt-5m.json', import.meta.url), 'utf8'))
+const crossingBars = JSON.parse(gunzipSync(readFileSync(new URL('../fixtures/btcusdt-crossing-1m.json.gz', import.meta.url))).toString()) as Bar[]
+const crossAt = crossingBars.at(-1)!.time
 async function provider(context: BrowserContext, options: { count?: number; socket?: (socket: WebSocketRoute) => void; onBase?: (bars: Bar[]) => void; onWeekly?: () => void } = {}) {
   await mockWorkerSockets(context)
   const symbols = ['BTCUSDT', 'ETHUSDT', ...Array.from({ length: Math.max(0, (options.count ?? 2) - 2) }, (_, i) => `LOAD${i}USDT`)]
@@ -24,11 +28,15 @@ async function provider(context: BrowserContext, options: { count?: number; sock
     if (frame === '1m' && url.searchParams.has('startTime')) options.onWeekly?.()
     const last = Math.floor(Number(url.searchParams.get('endTime') ?? Date.now()) / 1000 / seconds) * seconds
     const base = frame === '5m' && !url.searchParams.has('endTime') && url.searchParams.get('symbol') === 'BTCUSDT'
-    // End the crossing fixture while the 47,335 support is still intact.
-    // At the very end only a range aligned to certain 20m clock phases remains.
-    const data = base && options.onBase ? fixture.bars.slice(0, -2) : fixture.bars
+    if (options.onBase && url.searchParams.get('symbol') === 'BTCUSDT') {
+      const series = frame === '1m' ? crossingBars.slice(0, -1) : aggregateClosed(crossingBars, frame.replace('h', 'H'), crossAt, 42)
+      const start = Number(url.searchParams.get('startTime') ?? 0)
+      const data = series.filter((b) => b.time >= start / 1000 && b.time <= last).slice(-Number(url.searchParams.get('limit')))
+      if (base) options.onBase(data)
+      return route.fulfill({ json: data.map((b) => [b.time * 1000, b.open, b.high, b.low, b.close, b.volume, null, b.quoteVolume, null, b.takerBuyVolume]) })
+    }
+    const data = fixture.bars
     const timestamp = (i: number) => last - (data.length - 1 - i) * seconds
-    if (base) options.onBase?.(data.map((bar: Bar, i: number) => ({ ...bar, time: timestamp(i) })))
     return route.fulfill({ json: data.map((b: Record<string, number>, i: number) => [timestamp(i) * 1000, b.open, b.high, b.low, b.close, b.volume, 0, 0, 0, b.volume * 0.55]) })
   })
 }
@@ -127,6 +135,8 @@ test('selected depth and tape synchronize, clear gaps and stop when the panel is
 test('an unprepared crossing stays out of strict radar and preserves the trade coordinates', async ({ context, page }) => {
   let ticker: WebSocketRoute | undefined
   let base: Bar[] = []
+  await page.clock.install({ time: new Date(crossAt * 1000) })
+  await context.addInitScript(() => localStorage.setItem('crypto-structure-windows', JSON.stringify({ historyHours: 24 })))
   await provider(context, { count: 600, onBase: (bars) => { base = bars }, socket: (socket) => { if (socket.url().includes('!ticker@arr')) ticker = socket } })
   await context.addInitScript(() => localStorage.setItem('breakout-hunter-v4', JSON.stringify({
     distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0,
@@ -134,20 +144,24 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   })))
   await page.goto('./')
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
+  await page.workers()[0].evaluate((at) => {
+    const origin = performance.now()
+    Date.now = () => at + Math.floor(performance.now() - origin)
+  }, crossAt * 1000)
   await page.locator('.hunter-bar > button').first().click()
   await expect.poll(() => base.length).toBeGreaterThan(0)
-  const now = Date.now()
-  const policy = { ...hunterDefaults, distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0, minTouches: 2, readiness: 0, freeSpace: 0, minVolume: 0 }
-  const report = analyzeMarket({ bars: base, now, symbol: 'BTCUSDT', frame: '5m', earlyTracking: true, hunterPolicy: policy })
+  const now = crossAt * 1000
+  const policy = { ...hunterDefaults, distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0, minTouches: 3, readiness: 0, freeSpace: 0, minVolume: 0 }
+  const report = analyzeMarket({ bars: base, now, symbol: 'BTCUSDT', frame: '5m', earlyTracking: true, hunterPolicy: policy,
+    structureWindows: { ...structureWindows, historyHours: 24 }, weekly: structureFromMinutes(crossingBars, crossAt, 0, analysisConfig, 24) })
   const closed = base.filter((bar) => (bar.time + 300) * 1000 <= now)
-  const model = report.setups.find((row) => row.boundaryType === 'horizontal' && row.level.price === 47335 && isPreBreakout(row) && row.levelScore >= 20
+  const model = report.setups.find((row) => row.boundaryType === 'horizontal' && row.level.price === 47577 && isPreBreakout(row) && row.levelScore >= 20
     && row.level.distancePct < 1 && beforeBoundaryCenter(row, row.price, now / 1000)
     && !priorImpulse(row, closed, 300) && !crossedInBars(row, closed, 300))!
   expect(model).toBeDefined()
-  const edge = edgeAt(model.level, model.direction, now / 1000)
-  const width = model.level.high - model.level.low
-  const direction = model.direction
-  const sign = direction === 'LONG' ? 1 : -1
+  expect(model.level.touches).toBe(3)
+  await page.getByRole('button', { name: /^Рівні · 3\+/ }).click()
+  await expect(page.locator(`button[data-model-id="${model.id}"]`)).toContainText('3 дот.', { timeout: 18000 })
   await expect.poll(async () => {
     for (const worker of page.workers()) {
       if (await worker.evaluate(() => (globalThis as unknown as { __testSockets: { url: string }[] }).__testSockets.some((s) => s.url.includes('btcusdt@aggTrade')))) return true
@@ -155,23 +169,24 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     return false
   }).toBe(true)
   const scanner = page.workers()[0]
-  const send = (fraction: number) => scanner.evaluate(({ edge, sign, fraction }) => {
+  const send = (price: number) => scanner.evaluate((price) => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: { data: string }) => void }[] }).__testSockets
     const socket = sockets.find((item) => item.url.includes('btcusdt@aggTrade'))!
-    const now = Date.now(), price = edge + sign * fraction * edge
+    const now = Date.now()
     socket.onmessage({ data: JSON.stringify({ data: {
       e: 'aggTrade', s: 'BTCUSDT', T: now, E: now, p: String(price),
     } }) })
     return { now, price }
-  }, { edge, sign, fraction })
+  }, price)
   expect(ticker).toBeDefined()
-  ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(edge - sign * (width / 2 + 0.0001 * edge)), E: Date.now(), P: '1', q: '100000000' }]))
+  ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(model.price), E: await scanner.evaluate(() => Date.now()), P: '1', q: '100000000' }]))
   await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
   await page.getByRole('textbox', { name: 'Знайти ситуацію' }).fill('BTCUSDT')
   await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]')).toHaveCount(0)
   const id = episodeId(model)
   await page.getByRole('button', { name: /^Біля рівня/ }).click()
-  await expect(page.locator(`button.scanner-table-row[data-episode="${id}"]`)).toHaveCount(0)
+  // A valid 3-touch watch is not a qualified early warning.
+  await expect(page.locator(`button.scanner-table-row[data-episode="${id}"]`)).toContainText('3 дот.')
   const episode = page.locator(`button.scanner-table-row[data-episode="${id}"]`)
   const recorded = () => page.evaluate((key) => new Promise<{ type: string; status: string; at: number }[]>((resolve, reject) => {
     const open = indexedDB.open('breakout-terminal')
@@ -188,7 +203,7 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     }
   }), id)
   await expect.poll(async () => (await recorded()).map((event) => event.status)).toContain('APPROACHING')
-  const trade = await send(0.002)
+  const trade = await send(crossingBars.at(-1)!.close)
   await page.getByRole('button', { name: /^Пробої/ }).click()
   await expect(episode).toBeVisible()
   const signalId = await episode.getAttribute('data-signal-id')
@@ -199,12 +214,12 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
   await expect(canvas).toHaveAttribute('data-mark-source', 'trade')
   await expect(canvas).toHaveAttribute('data-mark-price', String(trade.price))
   await expect(canvas).toHaveAttribute('data-mark-at', String(trade.now))
-  await expect(canvas).toHaveAttribute('data-valid-touches', /^(?:[2-9]|[1-9]\d+)$/)
+  await expect(canvas).toHaveAttribute('data-valid-touches', '3')
   await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'stage' && ['BREAKOUT', 'LATE'].includes(entry.status))).toHaveLength(1)
   const audit = await recorded()
   expect(audit.some((entry) => entry.type === 'display')).toBe(false)
   await expect(page.locator('.scanner-progress')).not.toContainText('600/600')
-  await send(-0.0003)
+  await send(model.price)
   await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
   await expect(episode).toHaveCount(0)
   await scanner.evaluate(() => {

@@ -8,7 +8,7 @@ import type { Point, Shape } from './savedChartState'
 import type { Bar, Level } from './levels'
 
 type Tool = 'cursor' | Shape['tool']
-export type DrawingChart = { chart: IChartApi; candles: ISeriesApi<'Candlestick'>; duration: number; bars: () => Bar[]; active: () => boolean }
+export type DrawingChart = { chart: IChartApi; candles: ISeriesApi<'Candlestick'>; duration: number; bars: () => Bar[]; loadingHistory: () => boolean; active: () => boolean }
 const tools = [
   { id: 'cursor', label: 'Курсор / вибір', icon: Crosshair },
   { id: 'trend', label: 'Трендова лінія', icon: TrendingUp },

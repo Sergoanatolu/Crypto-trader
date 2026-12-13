@@ -302,7 +302,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRange)
     const duration = frame === '1W' ? 604800 : frame === '1D' ? 86400 : frame.endsWith('H') ? Number.parseInt(frame) * 3600 : Number.parseInt(frame) * 60
-    setDrawingApi({ chart, candles, duration, bars: () => analysisBars, active: () => !stopped, identity: `${symbol}-${frame}-${day}-${retry}` })
+    setDrawingApi({ chart, candles, duration, bars: () => analysisBars, loadingHistory: () => loadingOlder, active: () => !stopped, identity: `${symbol}-${frame}-${day}-${retry}` })
     lines.current = []
     const startSocket = () => {
       if (stopped) return
@@ -406,7 +406,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
         <option value={336}>14 днів</option><option value={720}>30 днів</option>
       </select></label>
       {!!chartZones?.length && <select aria-label="Значущі рівні" value={zone?.id ?? ''} onChange={(event) => selectLevel({ id: event.target.value, focusId })}>
-        <option value="">{focusSetup ? 'Сигнал сканера' : `Рівні · ${policy.minTouches}+ дот.`}</option>
+        <option value="">{focusSetup ? 'Рівень сканера' : `Рівні · ${policy.minTouches}+ дот.`}</option>
         {chartZones.map((level) => <option key={level.id} value={level.id}>{level.originalKind === 'high' ? 'LONG' : 'SHORT'} · {formatPrice(level.price)} · {level.touches} дот. · {level.frame}{level.breakTime !== null ? ' · перетин' : ''}</option>)}
       </select>}
       {!chartZones?.length && !focused && <span>{snapshot ? `Немає рівнів із ${policy.minTouches}+ дотиками` : source?.hours === historyHours ? 'Історія неповна' : 'Перевірка дотиків…'}</span>}

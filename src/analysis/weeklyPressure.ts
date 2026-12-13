@@ -1,5 +1,6 @@
 import type { Bar } from '../levels.ts'
 import type { AnalysisConfig } from './config.ts'
+import { approachBase } from './breakoutSelection.ts'
 import { detectCompression } from './formations.ts'
 import { atrSeries, confirmedPivots, validateBars } from './math.ts'
 import type { Setup } from './types.ts'
@@ -54,7 +55,7 @@ export function minutePressure<T extends Setup>(row: T, minutes: Bar[], at: numb
   const depths = anchors.map((point) => distance(point.price) / a).filter((depth) => depth > 0)
   const evidence = shape.evidence, ratio = atr.at(-1)! / a
   const intervals = attacks.slice(1).map((time, i) => time - attacks[i])
-  const current = { ...shape, anchors, evidence: { ...evidence, pullbacks: depths, recentAttacks: attacks.length,
+  const current = { ...shape, anchors, evidence: { ...evidence, baseCloses: approachBase(bars, level, a), pullbacks: depths, recentAttacks: attacks.length,
     shelf: { attacks: attacks.length, cadenceRatio: intervals.length ? intervals.at(-1)! / intervals[0] : 1, swings: anchors },
     rejectionATR: (evidence.rejectionATR ?? 0) * ratio } }
   return { ...row, structure: current, compressionScore: current.score,

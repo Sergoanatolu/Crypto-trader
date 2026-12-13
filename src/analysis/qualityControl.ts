@@ -9,7 +9,7 @@ export function levelRejections(row: Setup, hunter: HunterPolicy, at: number, fr
   const history = row.level.touchHistory?.valid, evidence = row.level.evidence
   if (['INVALIDATED', 'FALSE_BREAKOUT'].includes(row.status) || row.level.geometricCross) reasons.push('invalid-level')
   if (at > (row.level.projection?.until ?? Infinity)) reasons.push('projection-expired')
-  const required = row.level.projection ? Math.max(hunter.minTouches, trendTouches) : hunter.minTouches
+  const required = Math.max(3, hunter.minTouches, row.level.projection ? trendTouches : 0)
   const weekly = row.weeklyContext && weeklyContacts(row.level, at, row.weeklyContext.hours)
   if ((weekly?.length ?? evidence?.validContacts ?? 0) < required) reasons.push('contact-history')
   // A new series of independent approaches establishes freshness without
@@ -18,7 +18,7 @@ export function levelRejections(row: Setup, hunter: HunterPolicy, at: number, fr
   if (Math.max(evidence?.freshContacts ?? 0, pressure) < fresh) reasons.push('stale-contacts')
   if (evidence?.geometryValid !== true) reasons.push('touch-geometry')
   if ((evidence?.widthATR ?? Infinity) > width) reasons.push('wide-level')
-  if (history && history.length >= required && history.at(-1)!.at - history[0].at < hunter.minHistoryBars * frameSeconds(row.frame)) reasons.push('level-history')
+  if (history && history.length >= required && history.at(-1)!.at - history[0].at < hunter.minHistoryBars * frameSeconds(row.level.frame)) reasons.push('level-history')
   if (row.level.projection && row.level.projection.geometry < hunter.minTrendGeometry) reasons.push('geometry')
   if (row.levelScore < hunter.minNearQuality) reasons.push('level-quality')
   return reasons

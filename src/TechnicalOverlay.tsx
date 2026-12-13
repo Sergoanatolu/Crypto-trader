@@ -24,7 +24,7 @@ function decodeLayers(value: unknown) {
 export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, structureLevel, overview, focusedOnly = false }: { api: DrawingChart; symbol: string; frame: string; focusId?: string; focusSetup?: Setup; structureLevel?: Zone; overview?: Zone[]; focusedOnly?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), [report, setReport] = useState<Report | null>(null)
   const [layers] = useSavedState('vanta-analysis-layers-v1', defaultLayers, decodeLayers)
-  const focusedOnce = useRef<string | undefined>(undefined)
+  const focusedOnce = useRef<{ api: DrawingChart; key: string } | undefined>(undefined)
   const depth = useRef<LiveFacts['book']>(undefined)
   useEffect(() => {
     depth.current = capturedFacts().find((facts) => facts.symbol === symbol)?.book
@@ -41,19 +41,23 @@ export function TechnicalOverlay({ api, symbol, frame, focusId, focusSetup, stru
     const level = structureLevel ?? focusSetup?.level ?? report?.setups.find((s) => s.id === focusId)?.level
     const key = structureLevel?.id ?? focusId
     if (!key || !level) { focusedOnce.current = undefined; return }
-    if (focusedOnce.current === key) return
+    const alreadyFitted = () => focusedOnce.current?.api === api && focusedOnce.current.key === key
+    if (alreadyFitted()) return
     // The initial chart page often starts after the first test. Wait for
     // the older pages before fitting, and never reset the user's later zoom.
     let pending = 0
     const fit = () => {
-      if (!api.active() || focusedOnce.current === key) return
+      if (!api.active() || alreadyFitted()) return
+      // Each prepended page restores the previous viewport. Fitting between
+      // pages would mark the level as fitted before that restore overwrites it.
+      if (api.loadingHistory()) { pending = requestAnimationFrame(fit); return }
       const bars = api.candles.data(), first = bars[0]?.time
       const at = level.touchHistory?.valid.at(-3)?.at ?? level.anchorTime
       if (typeof first !== 'number' || first > at) return
       const index = api.chart.timeScale().timeToIndex(at as UTCTimestamp, true)
       if (index === null || api.chart.timeScale().width() <= 0) return
       const margin = Math.max(12, Math.ceil((bars.length - index) * 0.04))
-      focusedOnce.current = key
+      focusedOnce.current = { api, key }
       api.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, Math.min(index - margin, bars.length - 90)), to: bars.length + margin })
     }
     const schedule = () => { cancelAnimationFrame(pending); pending = requestAnimationFrame(fit) }

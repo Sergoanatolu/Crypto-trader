@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { fetchBars } from '../src/marketBars.ts'
 import { analysisConfig, frameSeconds } from '../src/analysis/config.ts'
-import { hunterDefaults, applyHunter } from '../src/analysis/hunter.ts'
+import { hunterDefaults, scannerHunterDefaults, applyHunter } from '../src/analysis/hunter.ts'
 import { evaluateRadar } from '../src/analysis/radarEvaluation.ts'
-import { radarDefaults } from '../src/analysis/preBreakout.ts'
+import { radarDefaults, scannerRadarDefaults } from '../src/analysis/preBreakout.ts'
 import { aggregateClosed, closeAt, structureFromSeries, structureWindows } from '../src/analysis/weeklyStructure.ts'
 
 const symbol = process.argv[2] ?? 'BTCUSDT'
@@ -59,12 +60,42 @@ const contexts = Object.fromEntries(['15m', '1H', '4H'].map((frame) => [frame, a
 const input = { symbol, frame: '5m', bars, tickSize,
   higherSeries: Object.entries(contexts).map(([frame, series]) => ({ frame, bars: series })) }
 const scope = { from: (end - 30 * 86400) * 1000, windows: days, funding }
+const activity = process.argv.includes('--activity')
+if (activity && !offline) throw new Error('Use --cached with --activity to preserve the baseline')
+if (activity) {
+  const archivePath = `docs/validation/activity-counts-${end}.json.gz`
+  const archive = existsSync(archivePath)
+    ? JSON.parse(gunzipSync(readFileSync(archivePath)).toString('utf8'))[symbol]
+    : JSON.parse(readFileSync(`artifacts/verified-trades-${symbol}-${end}.json`, 'utf8'))
+  if (!archive) throw new Error(`No trade count series for ${symbol}`)
+  if (archive.symbol !== symbol || archive.interval !== 300 || archive.end !== end || archive.start !== end - 31 * 86400
+    || archive.counts.length !== 31 * 288 || !archive.counts.every((n) => Number.isSafeInteger(n) && n >= 0)) throw new Error('Invalid trade count archive')
+  const sums = [0]
+  for (const count of archive.counts) sums.push(sums.at(-1) + count)
+  scope.activityAt = (at) => {
+    const cutoff = at / 1000, i = (cutoff - minutes[0].time) / 60
+    if (at < scope.from || i < 1440) return
+    // Bound rolling trades by whole 5m candles. The unclosed candle is never read.
+    const k = Math.floor((cutoff - archive.start) / 300)
+    const lower = sums[k] - sums[Math.ceil((cutoff - 86400 - archive.start) / 300)]
+    const lastClosedDayTrades = sums[k] - sums[k - 288]
+    const open = minutes[i - 1440].open
+    let high = open, quoteVolume = 0
+    for (let j = i - 1440; j < i; j++) {
+      high = Math.max(high, minutes[j].high)
+      quoteVolume += minutes[j].quoteVolume
+    }
+    // A complete exchange-wide ranking cannot be reconstructed from two markets.
+    return { change: (minutes[i - 1].close - open) / open * 100, peakChange: (high - open) / open * 100,
+      quoteVolume, marketObservedAt: at, tradeCount: lower, lastClosedDayTrades }
+  }
+}
 const run = (withStructure) => {
   const start = performance.now()
   let cutoff = 0, snapshot
   let snapshots = 0, validLevels = 0, contacts = 0
-  const replay = evaluateRadar({ ...input, structureWindows: withStructure ? structureWindows : undefined }, minutes, analysisConfig,
-    hunterDefaults, [radarDefaults], { ...scope, weeklyAt: withStructure ? (at) => {
+  const replay = evaluateRadar({ ...input, includeLevels: activity, structureWindows: withStructure ? structureWindows : undefined }, minutes, analysisConfig,
+    activity ? scannerHunterDefaults : hunterDefaults, activity ? [scannerRadarDefaults] : [radarDefaults], { ...scope, weeklyAt: withStructure ? (at) => {
       const next = closeAt(at, 300)
       if (next === cutoff) return snapshot
       cutoff = next
@@ -83,13 +114,15 @@ const run = (withStructure) => {
       return snapshot
     } : undefined })
   return { computeMs: Math.round(performance.now() - start), snapshots, validLevels, contacts,
-    diagnostics: replay.diagnostics[0], windows: replay.versions[1].windows, watches: replay.weeklyWatch }
+    diagnostics: replay.diagnostics[0], windows: replay.versions[1].windows, watches: replay.weeklyWatch,
+    breakoutAudit: replay.breakoutAudit }
 }
 const baseline = offline ? JSON.parse(readFileSync(`docs/validation/weekly-structure-${symbol.toLowerCase()}.json`, 'utf8')).weekly : run(false)
 const weekly = run(true)
 const report = { symbol, from: new Date(from * 1000).toISOString(), through: new Date(end * 1000).toISOString(),
   candles: minutes.length, tickSize, fundingRows: funding?.length ?? null, api, baseline, weekly }
-const output = offline ? `artifacts/replay-weekly-${symbol}.json` : `docs/validation/weekly-structure-${symbol.toLowerCase()}.json`
+const output = activity ? `artifacts/activity-${symbol}.json`
+  : offline ? `artifacts/replay-weekly-${symbol}.json` : `docs/validation/weekly-structure-${symbol.toLowerCase()}.json`
 writeFileSync(output, JSON.stringify(report, null, 2) + '\n')
 console.log('Three-touch horizontal watches', weekly.watches.warnings, 'with crossing in 1–10m', weekly.watches.certainLead1to10)
 console.table(weekly.windows.map((row, i) => ({ days: row.days, oldWarnings: baseline.windows[i].warnings,

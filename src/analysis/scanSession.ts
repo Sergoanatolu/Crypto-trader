@@ -1,4 +1,6 @@
 import { enrichSetup, type LiveFacts } from '../market/facts.ts'
+import { activityOf, marketRejections } from './breakoutSelection.ts'
+import { weeklyContacts } from './weeklyTests.ts'
 import { analyzeMarket } from './engine.ts'
 import { frameSeconds, higherFrame, type AnalysisConfig } from './config.ts'
 import { KlineStreams, mergeBars, parseKline, runtimeConfig } from './runtime.ts'
@@ -6,9 +8,9 @@ import type { Bar } from '../levels.ts'
 import type { Report, ScanMarket, ScanRow } from './types.ts'
 import { SignalLedger, configHash, type RadarRecord, type SignalEvent, type SignalSnapshot } from './journal.ts'
 import { measureOutcome, type SignalOutcome } from './outcomes.ts'
-import { applyHunter, breakoutCurrent, breakoutEventAt, dataCurrent, edgeAt, grade, hunterDefaults, isPreBreakout, type HunterPolicy } from './hunter.ts'
+import { applyHunter, decodeHunter, breakoutCurrent, breakoutEventAt, dataCurrent, edgeAt, grade, isPreBreakout, type HunterPolicy } from './hunter.ts'
 import { HotStreams, type PriceEvent } from './hotStreams.ts'
-import { boundaryDistance, closedRadarStatus, crossedInBars, crossedInWick, episodeId, isWarning, lateEntry, monitorCadence, PreBreakoutMonitor, priorImpulse, radarDefaults, type RadarPolicy } from './preBreakout.ts'
+import { boundaryDistance, closedRadarStatus, crossedInBars, crossedInWick, episodeId, isWarning, lateEntry, monitorCadence, PreBreakoutMonitor, priorImpulse, scannerRadarDefaults, type RadarPolicy } from './preBreakout.ts'
 import { summarizeDecisions, type RadarDecision, type RadarReason } from './radarDiagnostics.ts'
 import { priceDrivesTrendCross, type MarketMark } from './breakoutEvidence.ts'
 import { endedSignal, SignalStability, type SignalLock } from './signalStability.ts'
@@ -45,8 +47,8 @@ const yieldToQuotes = () => new Promise<void>((resolve) => {
 })
 export async function runSession(command: ScanCommand, signal: AbortSignal, publish: Publish, liveMarkets = new Map(command.markets.map((m) => [m.symbol, m])), liveFacts = new Map<string, LiveFacts>(), bindQuotes?: BindQuotes) {
   const { frames, markets } = command
-  const policy = command.hunter ?? hunterDefaults
-  const radarPolicy = command.radar ?? radarDefaults
+  const policy = decodeHunter(command.hunter)
+  const radarPolicy = command.radar ?? scannerRadarDefaults
   const monitor = new PreBreakoutMonitor()
   const stability = new SignalStability(command.journal?.stability)
   for (const record of command.journal?.radar ?? []) {
@@ -148,6 +150,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
   const emitAlerts = (rows: ScanRow[], now: number) => rows.filter((row) => {
     if (!['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT'].includes(row.status)) return false
     if (row.level.geometricCross || row.level.swept || row.level.touches < policy.minTouches) return false
+    if (windows && (!row.weeklyContext?.complete || weeklyContacts(row.level, now / 1000, windows.historyHours).length < policy.minTouches)) return false
     if (['BREAKOUT', 'CONFIRMED', 'RETEST'].includes(row.status) && !breakoutCurrent(row, now)) return false
     const key = `${row.id}:${row.status}:${row.confirmed}`
     if (now - (transitions.get(key) ?? 0) < runtimeConfig.alertCooldownMs) return false
@@ -237,7 +240,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         const facts = liveFacts.get(event.symbol)
         const currentFacts = facts?.book && now - facts.book.receivedAt > 5000 ? { ...facts, book: undefined } : facts
         const contextual = enrichSetup(pressureAt(candidate, event.at / 1000), currentFacts, cfg, Math.min(event.at, now))
-        const model: ScanRow = { ...candidate, ...contextual, quoteVolume: market?.quoteVolume ?? candidate.quoteVolume }
+        const model: ScanRow = { ...candidate, ...contextual, ...(market && activityOf(market)) }
         const prior = !seeding && previous && (previous.at < event.at || orderedTrade) && event.at - previous.at <= radarPolicy.ttlMs ? previous : undefined
         const result = monitor.observe(model, event, prior, now, policy, radarPolicy, !seeding && !gapGuard.has(key) && !candidate.stabilityModelMissing, trend)
         if (!result) {
@@ -407,7 +410,10 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       return raw.map(parseKline)
     } finally { activeHTTP-- }
   }
+  const priority = new Set(markets.filter((m) => (['LONG', 'SHORT'] as const).some((direction) =>
+    !marketRejections({ ...activityOf(m), direction }, started, policy.minVolume, radarPolicy.selection).length)).map((m) => m.symbol))
   if (windows) void runWeeklyHistory([...markets].sort((a, b) => Number(favorites.has(b.symbol)) - Number(favorites.has(a.symbol))
+    || Number(priority.has(b.symbol)) - Number(priority.has(a.symbol))
     || b.quoteVolume - a.quoteVolume), cfg, windows.historyHours, signal, (symbol, from, end) =>
     request(`symbol=${symbol}&interval=1m&startTime=${from * 1000}&endTime=${end * 1000 - 1}&limit=${(end - from) / 60}`),
   (symbol) => {
@@ -476,7 +482,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
       const reusable = cached?.signature === signature
       const report = reusable ? cached.report : analyzeMarket({
         symbol: market.symbol, frame, bars, higherSeries, tickSize: market.tickSize, hunterPolicy: policy,
-        earlyTracking: true, tickBuffer: radarPolicy.tickBuffer, weekly: history, structureWindows: windows ?? structureWindows,
+        earlyTracking: true, includeLevels: true, tickBuffer: radarPolicy.tickBuffer, weekly: history, structureWindows: windows ?? structureWindows,
       }, cfg)
       computeMs += performance.now() - at
       if (!report.issues.length && current) coverage.set(key, freshUntil)
@@ -496,7 +502,7 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           confirmationScore: status === 'LATE' ? undefined : enriched.confirmationScore,
           confirmationFactors: status === 'LATE' ? undefined : enriched.confirmationFactors,
           hunterPolicy: policy, tickSize: market.tickSize, takerImbalance: report.takerImbalance, weeklyRequired: Boolean(windows),
-          quoteVolume: currentMarket.quoteVolume, change: currentMarket.change, marketObservedAt: currentMarket.observedAt,
+          ...activityOf(currentMarket),
           firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
           signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
         const earlier = tradeMarks.get(episodeId(row))

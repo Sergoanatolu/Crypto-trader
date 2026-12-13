@@ -8,6 +8,7 @@ import type { RadarReason } from './radarDiagnostics.ts'
 import { structuralLevelQuality } from './levelQuality.ts'
 import { hasDirectionalSwings } from './formations.ts'
 import { levelRejections, nearRejections } from './qualityControl.ts'
+import { decodeSelection, marketRejections, selectionDefaults, selectionEvidence } from './breakoutSelection.ts'
 
 export type EarlyStage = 'WATCHING' | 'APPROACHING' | 'PRE_BREAKOUT' | 'IMMINENT'
 export type RadarStage = EarlyStage | 'CROSSED' | 'LATE'
@@ -43,8 +44,11 @@ export const strictLimits = {
 const defaultLimits = Object.fromEntries(Object.entries(strictLimits).map(([key, item]) => [key, item.value])) as Record<keyof typeof strictLimits, number>
 export const radarDefaults = {
   weights: radarWeights, strict: true, maxDistancePct: 0.5, minLiquidity: 0, ttlMs: 10000, tickBuffer: 1, lateATR: 1.5,
-  limits: defaultLimits,
+  limits: defaultLimits, selection: { ...selectionDefaults, enabled: false },
 }
+// Research can replay the previous policy explicitly. The scanner always
+// starts with the activity filter, including profiles saved before this field.
+export const scannerRadarDefaults = { ...radarDefaults, selection: selectionDefaults }
 export type RadarPolicy = typeof radarDefaults
 export function decodeRadar(value: unknown): RadarPolicy {
   const input = value && typeof value === 'object' ? value as Partial<RadarPolicy> : {}
@@ -59,6 +63,7 @@ export function decodeRadar(value: unknown): RadarPolicy {
     limits[key] = 'integer' in range ? Math.round(value) : value
   }
   return { strict: true, weights: Object.values(weights).some(Boolean) ? weights : radarWeights, limits,
+    selection: decodeSelection(input.selection),
     maxDistancePct: number(input.maxDistancePct, 0.05, 2, radarDefaults.maxDistancePct),
     minLiquidity: number(input.minLiquidity, 0, 1e9, 0),
     ttlMs: number(input.ttlMs, 2000, 30000, radarDefaults.ttlMs),
@@ -73,6 +78,7 @@ export type RadarObservation = {
   firstAt: number; warningAt?: number; validUntil: number; crossedAt?: number; crossingFrom?: number
   exchangeEventAt: number; receivedAt: number; processedAt: number; source: PriceEvent['source']
   orderFlow?: ReturnType<typeof orderEvidence>; structuralQuality?: number; structuralCoverage?: number | null
+  selection?: ReturnType<typeof selectionEvidence>
   filterEvidence?: { widthATR: number; independent: number; fresh: number; directionShare: number; pullbackReduction: number | null;
     shrinkingMetrics: number; runwayATR: number | null }
 }
@@ -254,11 +260,12 @@ export class PreBreakoutMonitor {
     const score = clamp(factors.reduce((sum, factor) => sum + factor.contribution, 0) + (confirmation?.adjustment ?? 0))
     const coverage = Math.round(factors.reduce((sum, factor) => sum + (factor.value === null ? 0 : factor.weight), 0))
     const structural = levelRejections(row, hunter, event.at / 1000, limits.freshContacts, limits.trendTouches, limits.widthATR)
-    if (row.weeklyRequired && !row.weeklyContext) structural.push('weekly-history')
+    if ((row.weeklyRequired || policy.selection.enabled) && !row.weeklyContext?.complete) structural.push('weekly-history')
     const compressionRejected: RadarReason[] = []
-    const rejected: RadarReason[] = [...structural]
-    if (row.quoteVolume < hunter.minVolume || !Number.isFinite(row.quoteVolume)) rejected.push('turnover')
-    if (row.level.touches < hunter.minTouches) rejected.push('touches')
+    const selection = policy.selection.enabled ? selectionEvidence(row, policy.selection) : undefined
+    const rejected: RadarReason[] = [...structural, ...marketRejections(row, now, hunter.minVolume, policy.selection),
+      ...(selection?.rejected ?? [])]
+    if (row.level.touches < Math.max(3, hunter.minTouches)) rejected.push('touches')
     const contacts = row.level.evidence
     const widthATR = contacts?.widthATR ?? (row.level.high - row.level.low) / d.atr
     if (structuralQuality.coverage === null || structuralQuality.coverage < limits.qualityCoverage) rejected.push('quality-coverage')
@@ -328,7 +335,7 @@ export class PreBreakoutMonitor {
         now + (isWarning(stage) ? policy.ttlMs : Math.max(policy.ttlMs, 1.5 * monitorCadence(d.distancePct)))),
       crossedAt: state.crossedAt, crossingFrom: state.crossingFrom,
       exchangeEventAt: event.exchangeEventAt ?? event.at, receivedAt: event.receivedAt ?? now, processedAt: now, source: event.source,
-      orderFlow: confirmation, structuralQuality: structuralQuality.score, structuralCoverage: structuralQuality.coverage,
+      orderFlow: confirmation, selection, structuralQuality: structuralQuality.score, structuralCoverage: structuralQuality.coverage,
       filterEvidence: { widthATR, independent: contacts?.validContacts ?? 0, fresh: contacts?.freshContacts ?? 0,
         directionShare: evidence?.directionShare ?? 0, pullbackReduction: depths.length >= 2 ? shrink : null,
         shrinkingMetrics, runwayATR: runway } }

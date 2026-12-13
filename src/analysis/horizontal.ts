@@ -8,7 +8,8 @@ import { detectorConfig, TouchDetector, touchTolerance } from './touches.ts'
 
 // Process confirmations and candles in timestamp order. A pivot becomes available
 // only at i + radius; its wick time is an anchor, never a historical signal time.
-export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0, tickBuffer = 0, contactAtr = atr, weekly = false): Zone[] {
+export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], frame: string, cfg: AnalysisConfig = defaults, tickSize = 0, tickBuffer = 0, contactAtr = atr, weekly = false,
+  onBreak?: (index: number, zone: Zone) => void): Zone[] {
   type Internal = Zone & { detector: TouchDetector; lastIndex: number; leftAfterBreak: boolean; beyond: number; breakIndex: number; confirmedIndex: number; violations: number; observations: number }
   let zones: Internal[] = []
   const volumeBaseline: number[] = []
@@ -68,6 +69,7 @@ export function horizontalLevels(bars: Bar[], atr: number[], pivots: Pivot[], fr
       }
       const previousInside = i > 0 && sign * (bars[i - 1].close - zone.price) <= (zone.high - zone.low) / 2
       if (zone.breakTime === null && outside && previousInside && bar.time >= zone.createdAt) {
+        if (!zone.swept && zone.touches >= 2) onBreak?.(i, zone)
         zone.detector.finish()
         zone.breakTime = bar.time + frameSeconds(frame); zone.breakIndex = i; zone.beyond = beyond ? 1 : 0; zone.status = 'BREAKOUT'
         zone.breakMark = confirmedCandleMark(bar.time, zone.breakTime, bar.close)

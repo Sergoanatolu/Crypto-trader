@@ -1,10 +1,64 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type WebSocketRoute, type Locator } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { mockWorkerSockets } from './workerSockets'
 import { aggregateClosed } from '../../src/analysis/weeklyStructure'
 import type { Bar } from '../../src/levels'
 
+async function expectNumberedTouches(canvas: Locator) {
+  await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
+    const pixels = element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data
+    const columns = new Set<number>()
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] > 215 && pixels[i + 1] > 215 && pixels[i + 2] > 215 && pixels[i + 3] > 100) columns.add((i / 4) % element.width)
+    }
+    const sorted = [...columns].sort((a, b) => a - b)
+    return sorted.length ? (sorted.at(-1)! - sorted[0]) / element.width : 0
+  })).toBeGreaterThan(0.65)
+}
+
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/weekly-btcusdt.json', import.meta.url), 'utf8'))
+test('activity screening uses ticker counts, survives a reload and keeps three as the minimum', async ({ page, context }) => {
+  await mockWorkerSockets(context)
+  const rows = JSON.parse(readFileSync(new URL('../fixtures/usdtm-24h-20261213.json', import.meta.url), 'utf8')) as
+    [string, number, number, number, number, number, number, number][]
+  const symbols = rows.map(([symbol]) => ({ symbol, baseAsset: symbol.slice(0, -4), quoteAsset: 'USDT', contractType: 'PERPETUAL', status: 'TRADING' }))
+  const tickers = rows.map(([symbol, lastPrice, quoteVolume, count, priceChangePercent, highPrice, openPrice]) =>
+    ({ symbol, lastPrice, quoteVolume, count, priceChangePercent, highPrice, openPrice }))
+  const eden = tickers.find((row) => row.symbol === 'EDENUSDT')!
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('breakout-hunter-v4')) localStorage.setItem('breakout-hunter-v4', JSON.stringify({ minTouches: 2, minVolume: 1e7 }))
+  })
+  let ticker: WebSocketRoute | undefined
+  await context.routeWebSocket(/fstream/, (socket) => { if (socket.url().includes('!ticker@arr')) ticker = socket })
+  await context.route('https://fapi.binance.com/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    return route.fulfill({ json: path.endsWith('exchangeInfo') ? { symbols } : path.endsWith('ticker/24hr') ? tickers : [] })
+  })
+  await page.goto('./')
+  await expect(page.locator('.activity-count')).toContainText('LONG 2 · SHORT 5')
+  await expect.poll(() => Boolean(ticker)).toBe(true)
+  const send = (n?: number) => ticker!.send(JSON.stringify([{ s: eden.symbol, E: Date.now(),
+    c: eden.lastPrice, q: eden.quoteVolume, P: eden.priceChangePercent, n, o: eden.openPrice, h: eden.highPrice }]))
+  send()
+  await expect(page.locator('.activity-count')).toContainText('LONG 1 · SHORT 5')
+  send(eden.count)
+  await expect(page.locator('.activity-count')).toContainText('LONG 2 · SHORT 5')
+  await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
+  await expect(page.getByRole('spinbutton', { name: /^Обсяг за 24/ })).toHaveValue('100000000')
+  const touches = page.getByRole('spinbutton', { name: 'Незалежні дотики', exact: true })
+  await expect(touches).toHaveValue('3')
+  const trades = page.getByRole('spinbutton', { name: /^Угод за 24/ })
+  await expect(trades).toHaveValue('2000000')
+  await page.screenshot({ path: 'artifacts/activity-filters.png' })
+  await trades.fill('3000000')
+  await touches.fill('2')
+  await page.getByRole('button', { name: 'Зберегти профіль' }).click()
+  await expect(page.locator('.activity-count')).toContainText('LONG 1 · SHORT 3')
+  await page.reload()
+  await expect(page.locator('.activity-count')).toContainText('LONG 1 · SHORT 3')
+  await expect(page.getByRole('button', { name: /^Рівні · 3\+/ })).toBeVisible()
+})
+
 test('the weekly chart fits all three historical tests and distinguishes a pending wick and an actual crossing', async ({ context, page }) => {
   await mockWorkerSockets(context)
   await page.clock.setFixedTime(new Date(fixture.at * 1000))
@@ -28,15 +82,7 @@ test('the weekly chart fits all three historical tests and distinguishes a pendi
   await selector.selectOption('5m:low:1795328700')
   await expect(canvas).toHaveAttribute('data-valid-touches', '3')
   await expect(canvas).toHaveAttribute('data-pending-touch', '1795584900')
-  await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
-    const pixels = element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data
-    const columns = new Set<number>()
-    for (let i = 0; i < pixels.length; i += 4) {
-      if (pixels[i] > 215 && pixels[i + 1] > 215 && pixels[i + 2] > 215 && pixels[i + 3] > 100) columns.add((i / 4) % element.width)
-    }
-    const sorted = [...columns].sort((a, b) => a - b)
-    return sorted.length ? (sorted.at(-1)! - sorted[0]) / element.width : 0
-  })).toBeGreaterThan(0.65)
+  await expectNumberedTouches(canvas)
   await page.screenshot({ path: 'artifacts/weekly-three-tests.png' })
   await selector.selectOption('5m:low:1795465500')
   await expect(canvas).toHaveAttribute('data-valid-touches', '4')
@@ -64,6 +110,10 @@ if (existsSync(archive)) test('full 7-day worker backfill and live quote select 
     const series = frame === '1m' ? minutes : aggregateClosed(minutes, frame, at, 38 * 24)
     const end = Number(url.searchParams.get('endTime') ?? at * 1000)
     const start = Number(url.searchParams.get('startTime') ?? 0)
+    // Let the chart render between backfill pages to catch viewport races.
+    if (frame === '5m' && url.searchParams.has('endTime') && end < (at - 1100 * 300) * 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    }
     const data = series.filter((b) => b.time * 1000 >= start && b.time * 1000 <= end).slice(-Number(url.searchParams.get('limit')))
     await route.fulfill({ json: data.map((b) => [b.time * 1000, b.open, b.high, b.low, b.close, b.volume, null, b.quoteVolume, null, b.takerBuyVolume]) })
   })
@@ -85,7 +135,12 @@ if (existsSync(archive)) test('full 7-day worker backfill and live quote select 
   }, { symbol, last, at })
   const row = page.locator('[data-model-id="BTCUSDT:5m:low:1795328700"]')
   await expect(row).toContainText('3 дот.')
+  await page.getByRole('button', { name: /^Рівні · 3\+/ }).click()
+  await expect(row).toContainText('Підтримка · 58,943')
+  await expect(row).toContainText('3 дот.')
   await row.click()
   await expect(page.locator('canvas.technical-canvas')).toHaveAttribute('data-valid-touches', '3')
   await expect(page.locator('.chart-structure-tools')).toContainText('SHORT · 58,943')
+  await expectNumberedTouches(page.locator('canvas.technical-canvas'))
+  await page.screenshot({ path: 'artifacts/activity-levels.png' })
 })

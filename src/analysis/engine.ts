@@ -130,7 +130,11 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
       }
     }
     if (zone.breakTime !== null && decision - zone.breakTime > step * cfg.model.lifecycle.activeBars) { rejectModel(zone.id, 'already-crossed', true); return }
-    if (zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
+    // The list of tested levels has a wider horizon than the quote radar.
+    // Keep a valid weekly level visible when more than 4% away. Its live
+    // distance and preparation still have to pass the regular radar gates.
+    const watchLevel = input.includeLevels && input.earlyTracking && weekly && boundaryType === 'horizontal' && zone.breakTime === null
+    if (!watchLevel && zone.distanceATR > cfg.model.radar.watchATR && (!input.earlyTracking || zone.breakTime !== null || zone.distancePct > 4)) {
       rejectModel(zone.id, zone.breakTime !== null ? 'already-crossed' : 'out-of-range', true); return
     }
     let compressionZone = zone
@@ -145,15 +149,27 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
     const pressure = prepared && pressureInputs !== compressionInputs ? detectCompression(bars, atr, pivots, compressionZone, compressionCfg, pressureInputs) : null
     const compression = pressure?.evidence && prepared?.evidence && pressure.evidence.pullbacks.length >= 2 ? pressure : prepared
     if (compression && (!report.compression || compression.score > report.compression.score)) report.compression = compression
-    const htf = matching(zone)
-    const confluence = higher.length ? Boolean(htf.length) : null
+    const visibleFrames = (weekly?.visibleFrames?.[zone.id] ?? []).filter((tf) => policy.higherFrames.includes(tf))
+    const htf = [...new Set([...visibleFrames, ...matching(zone)])]
+    const direction = zone.originalKind === 'high' ? 'LONG' : 'SHORT'
+    let nextLevelPct: number | undefined
+    if (weekly && boundaryType === 'horizontal') {
+      for (const other of weekly.levels) {
+        if (other.formationOrigin || other.originalKind !== zone.originalKind || other.breakTime !== null
+          || (other.low <= zone.high && other.high >= zone.low)
+          || !testedLevel(other, decision, weekly.hours, cfg, Math.max(3, policy.minTouches), policy.minHistoryBars)) continue
+        const gap = Math.abs(other.price - zone.price) * 100 / zone.price
+        nextLevelPct = Math.min(nextLevelPct ?? Infinity, gap)
+      }
+    }
+    const confluence = htf.length ? true : higher.length ? false : null
     const compressionScore = compression?.score ?? 0
     const scored = scoreFactors({ level: zone.score, compression: compressionScore, distance: clamp(100 * (1 - zone.distanceATR / (cfg.nearATR * 2))), volume: report.rvol === null ? null : clamp(report.rvol * 50), confluence: confluence === null ? null : confluence ? 100 : 0 }, cfg)
     const eventAt = zone.status === 'RETEST' ? zone.retestAt ?? decision
       : zone.status === 'CONFIRMED' ? zone.confirmedAt ?? decision : zone.status === 'BREAKOUT' ? zone.breakTime ?? decision : decision
     const setup: Setup = {
       id: `${symbol}:${zone.id}`, symbol, frame, price, boundaryType, formation: boundaryNames[boundaryType],
-      direction: zone.originalKind === 'high' ? 'LONG' : 'SHORT', status: zone.status, level: zone,
+      direction, status: zone.status, level: zone,
       strategy: boundaryType === 'horizontal' ? 'level' : boundaryType, structure: compression,
       levelScore: zone.score, compressionScore, consolidationScore: rangeScore, breakoutScore: scored.score,
       factors: scored.factors, coveragePct: scored.factors.filter((factor) => factor.value !== null).reduce((sum, factor) => sum + factor.weight, 0),
@@ -161,6 +177,10 @@ function evaluate(input: AnalysisInput, bars: Bar[], cfg: AnalysisConfig): Repor
       confirmed: true, signalTime: eventAt, eventAt, updatedAt: decision, confluence,
       weeklyContext: weekly && windows ? {
         high: weekly.high, low: weekly.low, origin: zone.frame, hours: weekly.hours,
+        complete: weekly.fiveMinuteCount === weekly.hours * 12 && weekly.hours === windows.historyHours,
+        higherFrames: visibleFrames, nextLevelPct,
+        previousBreaks: weekly.previousBreaks?.filter((b) => b.direction === direction && b.at >= decision - weekly.hours * 3600
+          && b.at + 4 * 300 <= decision && b.at < (zone.breakTime ?? Infinity) - 300).slice(-3),
         finalApproachATR: (() => {
           const prior = bars.at(-Math.max(2, Math.ceil(windows.finalMinutes * 60 / step) + 1))
           if (!prior || a <= 0) return null

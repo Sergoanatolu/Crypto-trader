@@ -7,9 +7,13 @@ export const radarReasons = [
   'direction-swings', 'moving-away', 'stability-pending',
   'touch-geometry', 'weekly-history',
   'level-history', 'near-distance', 'market-noise', 'deep-pullback', 'strong-rejection', 'few-attacks',
+  'ticker-unavailable', 'trades-unavailable', 'few-trades', 'growth-range', 'not-leader', 'short-context',
+  'not-horizontal', 'no-higher-level', 'choppy-breaks', 'no-base',
 ] as const
 export type RadarReason = typeof radarReasons[number]
 export const requiredFilters = {
+  'Активність монети': ['turnover', 'ticker-unavailable', 'trades-unavailable', 'few-trades', 'growth-range', 'not-leader', 'short-context'],
+  'Рівень і проторгівка': ['not-horizontal', 'no-higher-level', 'choppy-breaks', 'no-base'],
   'Валідність рівня': ['invalid-level', 'stale-model', 'projection-expired', 'level-quality', 'quality-coverage', 'geometry', 'wide-level', 'touch-geometry', 'level-history', 'weekly-history'],
   'Спрямоване підтиснення': ['not-approaching', 'no-structure', 'direction-swings', 'moving-away', 'market-noise', 'strong-rejection', 'few-attacks'],
   'Зменшення відкатів': ['pullbacks-missing', 'pullbacks', 'deep-pullback'],

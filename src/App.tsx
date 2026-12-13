@@ -3,10 +3,13 @@ import { BreakoutScanner } from './BreakoutScanner'
 import type { ScanRow } from './analysis/types'
 import { AutoChart } from './AutoChart'
 import { LearningWorkspace } from './LearningWorkspace'
+import { rankGainers } from './analysis/breakoutSelection'
 import './App.css'
 const ignoreChartPrice = () => {}
+const peakChange = (high?: string, open?: string) => Number(open) > 0 && Number(high) >= Number(open)
+  ? (Number(high) - Number(open)) * 100 / Number(open) : undefined
 
-type Market = { symbol: string; name: string; price: string; rawPrice?: number; change: number; quoteVolume?: number; tickSize?: number; listedAt?: number; pulse?: number; exchangeAt?: number; direction?: 'up' | 'down' }
+type Market = { tradeCount?: number; peakChange?: number; symbol: string; name: string; price: string; rawPrice?: number; change: number; quoteVolume?: number; tickSize?: number; listedAt?: number; pulse?: number; exchangeAt?: number; direction?: 'up' | 'down' }
 function App() {
   const [marketData, setMarketData] = useState<Market[]>([])
   const [selected, setSelected] = useState('BTCUSDT')
@@ -24,7 +27,7 @@ function App() {
         const [infoResponse, tickerResponse] = await Promise.all([fetch('https://fapi.binance.com/fapi/v1/exchangeInfo'), fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')])
         if (!infoResponse.ok || !tickerResponse.ok) throw new Error(`Binance ${infoResponse.status}/${tickerResponse.status}`)
         const info = await infoResponse.json() as { symbols: { symbol: string; baseAsset: string; quoteAsset: string; contractType: string; status: string; onboardDate?: number; filters?: { filterType: string; tickSize?: string }[] }[] }
-        const tickers = await tickerResponse.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }[]
+        const tickers = await tickerResponse.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string; count?: number; highPrice?: string; openPrice?: string }[]
         const tickerMap = new Map(tickers.map((ticker) => [ticker.symbol, ticker]))
         const liveMarkets = info.symbols.filter((item) => item.quoteAsset === 'USDT' && item.contractType === 'PERPETUAL' && item.status === 'TRADING').map((item) => {
           const ticker = tickerMap.get(item.symbol)
@@ -34,6 +37,7 @@ function App() {
             tickSize: Number(item.filters?.find((filter) => filter.filterType === 'PRICE_FILTER')?.tickSize) || undefined,
             pulse: priced ? Date.now() : undefined, quoteVolume: Number.isFinite(quoteVolume) ? quoteVolume : undefined,
             rawPrice: priced ? rawPrice : undefined, price: priced ? rawPrice.toLocaleString('en-US', { maximumFractionDigits: 8 }) : '',
+            tradeCount: ticker?.count, peakChange: peakChange(ticker?.highPrice, ticker?.openPrice),
             change: Number(ticker?.priceChangePercent) }
         })
         if (!liveMarkets.length) throw new Error('No valid perpetual market data')
@@ -57,15 +61,16 @@ function App() {
     socket.onmessage = (event) => {
       const receivedAt = Date.now()
       try {
-      const tickers = JSON.parse(event.data) as { s: string; c: string; P: string; q: string; E?: number }[]
+      const tickers = JSON.parse(event.data) as { s: string; c: string; P: string; q: string; E?: number; n?: number; h?: string; o?: string }[]
       const livePrices = new Map(tickers.map((ticker) => [ticker.s, ticker]))
       setMarketData((current) => current.map((market) => {
         const ticker = livePrices.get(market.symbol)
         if (!ticker || ![Number(ticker.c), Number(ticker.P), Number(ticker.q)].every(Number.isFinite) || Number(ticker.c) <= 0) return market
         const previousPrice = Number(market.price.replace(/,/g, ''))
         const nextPrice = Number(ticker.c)
-        if (ticker.E && market.exchangeAt && ticker.E <= market.exchangeAt) return market
-        return { ...market, quoteVolume: Number(ticker.q), rawPrice: nextPrice, price: nextPrice.toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker.P), direction: nextPrice >= previousPrice ? 'up' : 'down', pulse: receivedAt, exchangeAt: ticker.E }
+        if (ticker.E && (receivedAt - ticker.E > 60_000 || ticker.E - receivedAt > 5000 || market.exchangeAt && ticker.E <= market.exchangeAt)) return market
+        return { ...market, tradeCount: ticker.n, peakChange: peakChange(ticker.h, ticker.o),
+          quoteVolume: Number(ticker.q), rawPrice: nextPrice, price: nextPrice.toLocaleString('en-US', { maximumFractionDigits: 8 }), change: Number(ticker.P), direction: nextPrice >= previousPrice ? 'up' : 'down', pulse: receivedAt, exchangeAt: ticker.E }
       }))
       } catch { setConnection('Invalid stream message') }
     }
@@ -74,10 +79,10 @@ function App() {
     return () => { stopped = true; clearTimeout(timer); socket?.close() }
   }, [])
 
-  const scanMarkets = useMemo(() => marketData.map((m) => ({
-    symbol: m.symbol, name: m.name, quoteVolume: m.quoteVolume ?? NaN, change: m.change,
+  const scanMarkets = useMemo(() => rankGainers(marketData.map((m) => ({
+    symbol: m.symbol, name: m.name, tradeCount: m.tradeCount, peakChange: m.peakChange, quoteVolume: m.quoteVolume ?? NaN, change: m.change,
     price: m.rawPrice, observedAt: m.pulse, exchangeAt: m.exchangeAt, tickSize: m.tickSize, listedAt: m.listedAt,
-  })), [marketData])
+  })), marketData.reduce((latest, market) => Math.max(latest, market.pulse ?? 0), 0)), [marketData])
   return <main className="app-shell terminal-host hunter-host">
     <LearningWorkspace markets={scanMarkets} symbol={selected} row={chartSetup}>{({ assistant }) =>
     <BreakoutScanner markets={scanMarkets} connection={connection} marketError={marketError}

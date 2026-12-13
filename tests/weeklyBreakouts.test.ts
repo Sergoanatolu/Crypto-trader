@@ -3,11 +3,12 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { analysisConfig as cfg } from '../src/analysis/config.ts'
 import { analyzeMarket } from '../src/analysis/engine.ts'
-import { hunterDefaults, qualifies } from '../src/analysis/hunter.ts'
+import { hunterDefaults, qualifies, scannerHunterDefaults, scannerLevel } from '../src/analysis/hunter.ts'
 import { minutePressure } from '../src/analysis/weeklyPressure.ts'
 import { structureFromFive, structureWindows } from '../src/analysis/weeklyStructure.ts'
 import { testedLevel, weeklyContacts } from '../src/analysis/weeklyTests.ts'
-import { PreBreakoutMonitor, radarDefaults } from '../src/analysis/preBreakout.ts'
+import { PreBreakoutMonitor, radarDefaults, scannerRadarDefaults } from '../src/analysis/preBreakout.ts'
+import { approachBase, priorBreaks, selectionDefaults, selectionEvidence } from '../src/analysis/breakoutSelection.ts'
 import { scenario } from '../src/analysis/context.ts'
 import { SignalStability } from '../src/analysis/signalStability.ts'
 import type { ScanRow } from '../src/analysis/types.ts'
@@ -22,6 +23,43 @@ const report = (end: number) => analyzeMarket({ symbol: data.symbol, frame: '5m'
   bars: bars.filter((bar) => bar.time < end).slice(-cfg.history), weekly: snapshot(end), tickSize: data.tickSize,
   earlyTracking: true, structureWindows, hunterPolicy: hunterDefaults })
 const setup = report(at).setups.find((item) => item.level.id === id)!
+
+test('the scanner shows a tested support separately and never promotes an unfinished or expired third test', () => {
+  const row: ScanRow = { ...setup, checkedAt: at * 1000, quoteVolume: NaN, change: NaN, weeklyRequired: true }
+  const check = (patch: Partial<ScanRow>) => scannerLevel({ ...row, ...patch }, scannerHunterDefaults, cfg, at * 1000)
+  assert.equal(check({}), true)
+  assert.deepEqual(setup.weeklyContext?.higherFrames, ['15m', '1H'])
+  assert.equal(check({ weeklyContext: undefined }), false)
+  assert.equal(check({ livePrice: setup.level.price }), false)
+  const history = setup.level.touchHistory!
+  assert.equal(check({ level: { ...setup.level, touchHistory: { ...history, valid: history.valid.slice(0, 2) } } }), false)
+  assert.equal(check({ level: { ...setup.level, swept: true } }), false)
+  assert.equal(scannerLevel(row, { ...scannerHunterDefaults, minTouches: 4 }, cfg, at * 1000), false)
+  const rules = selectionEvidence(row, selectionDefaults)
+  assert.equal(rules.higher.length, 2)
+  assert.ok(rules.rejected.includes('no-base'))
+  assert.ok(selectionEvidence({ ...row, weeklyContext: undefined }, selectionDefaults).rejected.includes('no-higher-level'))
+  const event = { price: setup.price, at: at * 1000, symbol: row.symbol, source: 'replay' as const }
+  const result = new PreBreakoutMonitor().observe(row, event, undefined, event.at, scannerHunterDefaults, scannerRadarDefaults)!
+  assert.ok(result.observation.rejected.includes('ticker-unavailable'))
+  assert.ok(result.observation.rejected.includes('no-base'))
+  assert.equal(qualifies(row, scannerHunterDefaults, event.at), null)
+})
+
+test('history of prior breaks uses only resolved candles and never changes the touch count', () => {
+  const level = snapshot(at).levels.find((z) => z.id === '5m:low:1795465500')!
+  const index = bars.findIndex((b) => b.time + 300 === level.breakTime)
+  const event = { index, zone: level }
+  const atr = bars.map((b) => b.high - b.low)
+  assert.deepEqual(priorBreaks([event], bars.slice(0, index + 3), atr), [])
+  const resolved = priorBreaks([event], bars.slice(0, index + 4), atr)
+  assert.equal(resolved.length, 1)
+  assert.deepEqual(priorBreaks([event, event], bars, atr), resolved)
+  assert.equal(resolved[0].direction, 'SHORT')
+  assert.equal(resolved[0].major, true)
+  assert.equal(approachBase(minutes.slice(-5), setup.level, 0), 0)
+  assert.ok(setup.weeklyContext!.previousBreaks!.every((b) => b.at + 1200 <= at))
+})
 
 test('BTC weekly support survives the 499-candle boundary, with three reactions and one pending attack', () => {
   assert.equal(snapshot(at).fiveMinuteCount, 2016)
