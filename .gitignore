@@ -25,3 +25,11 @@ artifacts/
 *.njsproj
 *.sln
 *.sw?
+
+# Private Web Push configuration and state
+.push.env
+/data/
+
+# Local Cloudflare state and secrets
+.wrangler/
+.dev.vars*

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatPrice } from './prices'
+import { BackgroundControls } from './backgroundAlerts'
+import { useBackgroundAlerts } from './useBackgroundAlerts'
 import { armLevelAlert, decodeLevelAlerts, updateLevelAlert, validTarget, type LevelAlert, type LevelQuote } from './levelAlerts'
 
 const storageKey = 'crypto-level-alerts-v1'
@@ -25,6 +27,7 @@ type QuoteRow = { symbol: string; rawPrice?: number; exchangeAt?: number }
 const statusText = { armed: 'Очікує', fired: 'Спрацювало', passed: 'Ціна вже перетнула рівень' } as const
 
 export function LevelAlertPanel({ draft, close, markets }: { draft?: LevelAlertDraft; close: () => void; markets: QuoteRow[] }) {
+  const cloud = useBackgroundAlerts(Boolean(draft))
   const [alerts, setAlerts] = useState(initialAlerts)
   const [storageIssue, setStorageIssue] = useState(false)
   const [permission, setPermission] = useState(() => supportsNotifications() ? Notification.permission : 'unsupported')
@@ -107,6 +110,11 @@ export function LevelAlertPanel({ draft, close, markets }: { draft?: LevelAlertD
     if (!draft) return
     const target = Number(price.trim().replace(',', '.')), within = Number(distance.trim().replace(',', '.'))
     if (!validTarget(draft.symbol, target, within)) { setFormError('Вкажи ціну вище нуля та відстань від 0,01% до 5%.'); return }
+    if (cloud.connected) {
+      try { await cloud.add(draft.symbol, target, within); setFormError(''); setNote('Фоновий рівень збережено для ' + draft.symbol + '.') }
+      catch (error) { setFormError(error instanceof Error ? error.message : 'Сервер недоступний.') }
+      return
+    }
     const market = markets.find((item) => item.symbol === draft.symbol)
     const quote = market?.rawPrice && market.exchangeAt ? { price: market.rawPrice, at: market.exchangeAt } : undefined
     let issue = ''
@@ -137,7 +145,8 @@ export function LevelAlertPanel({ draft, close, markets }: { draft?: LevelAlertD
     {note && !draft && <div className="level-alert-toast" role="status">{note}<button type="button" onClick={() => setNote('')} aria-label="Приховати повідомлення">×</button></div>}
     <dialog className="level-alert-dialog" ref={dialog} onCancel={(event) => { event.preventDefault(); close() }} aria-label="Сповіщення про рівень">
       <header><strong>Сповіщення про рівень {draft?.symbol}</strong><button type="button" onClick={close} aria-label="Закрити сповіщення">×</button></header>
-      <p>Одне сповіщення до перетину рівня. Поки сайт відкритий і отримує котирування. Дозвіл треба дати на тому пристрої, де хочеш отримувати повідомлення.</p>
+      <p>{cloud.connected ? 'Нові рівні стежаться на сервері, навіть із закритим сайтом.' : 'Локальний режим: одне сповіщення до перетину рівня, поки сайт отримує котирування.'}</p>
+      <BackgroundControls cloud={cloud} connectNotifications={connectNotifications} />
       <button type="button" onClick={() => void enable()} disabled={permission === 'denied' || permission === 'unsupported'}>
         {permission === 'granted' ? 'Тест сповіщення' : 'Дозволити сповіщення'}
       </button>
@@ -146,7 +155,7 @@ export function LevelAlertPanel({ draft, close, markets }: { draft?: LevelAlertD
       <form onSubmit={(event) => void save(event)}>
         <label>Ціна рівня <input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} required /></label>
         <label>Відстань до рівня, % <input inputMode="decimal" value={distance} onChange={(event) => setDistance(event.target.value)} required /></label>
-        <button type="submit">Стежити за рівнем</button>
+        <button type="submit">{cloud.connected ? 'Стежити у фоні' : 'Стежити за рівнем'}</button>
       </form>
       {(formError || storageIssue) && <p role="alert">{formError || 'Сховище браузера недоступне.'}</p>}
       {note && <p role="status">{note}</p>}

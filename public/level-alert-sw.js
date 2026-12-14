@@ -15,3 +15,16 @@ self.addEventListener('notificationclick', event => {
     return clients.openWindow(url.href)
   })())
 })
+
+self.addEventListener('push', event => {
+  let payload
+  try { payload = event.data?.json() } catch { return }
+  if (!payload || typeof payload.title !== 'string' || typeof payload.body !== 'string') return
+  event.waitUntil(self.registration.showNotification(payload.title.slice(0, 100), {
+    body: payload.body.slice(0, 180), tag: typeof payload.tag === 'string' ? payload.tag.slice(0, 100) : 'level-push',
+    data: { symbol: payload.symbol },
+  }))
+})
+
+self.addEventListener('install', event => { event.waitUntil(self.skipWaiting()) })
+self.addEventListener('activate', event => { event.waitUntil(clients.claim()) })

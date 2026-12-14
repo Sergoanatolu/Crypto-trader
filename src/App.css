@@ -277,3 +277,7 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .level-alert-dialog li { padding:5px 0; border-bottom:1px solid #36423a; }
 .level-alert-toast { position:fixed; right:12px; bottom:12px; max-width:calc(100% - 24px); z-index:96; padding:8px 10px; border:1px solid #46544b; background:#151b17; color:#e9f1ec; }
 .level-alert-toast button { margin-left:8px; }
+
+.level-alert-background { margin:10px 0; }
+.level-alert-background label { margin:6px 0; }
+.level-alert-background input { padding:5px; }
