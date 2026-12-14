@@ -167,7 +167,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [touchDraft, setTouchDraft] = useState(geometry)
   const [watch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
-  const [mode, setMode] = useState<HunterMode>('READY')
+  const [mode, setMode] = useState<HunterMode>('BREAKOUT')
   const [listMode, setListMode] = useState<'markets' | 'signals'>('markets')
   const [direction, setDirection] = useSavedState<'ALL' | Direction>('breakout-hunter-direction-v5', 'ALL', (value) => value === 'LONG' || value === 'SHORT' ? value : 'ALL')
   const [query, setQuery] = useState('')
@@ -441,7 +441,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   return <section className="hunter-workspace" aria-label="Сканер пробоїв">
     <header className="hunter-bar">
       <div className="hunter-modes" role="group" aria-label="Стадія">
-        {hunterModes.map((item) => <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{item === 'LEVELS' ? `Рівні · ${policy.minTouches}+ дот.` : modeLabels[item]} <b>{groups[item].length}</b></button>)}
+        {hunterModes.map((item) => <button key={item} data-scanner-mode={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{item === 'LEVELS' ? `Рівні · ${policy.minTouches}+ дот.` : modeLabels[item]} <b>{groups[item].length}</b></button>)}
       </div>
       <label>Напрямок <select value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
         <option value="ALL">Усі</option><option>LONG</option><option>SHORT</option>
