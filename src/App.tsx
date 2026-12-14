@@ -5,6 +5,7 @@ import { AutoChart } from './AutoChart'
 import { LearningWorkspace } from './LearningWorkspace'
 import { rankGainers } from './analysis/breakoutSelection'
 import './App.css'
+import { LevelAlertPanel, type LevelAlertDraft } from './LevelAlertPanel'
 const ignoreChartPrice = () => {}
 const peakChange = (high?: string, open?: string) => Number(open) > 0 && Number(high) >= Number(open)
   ? (Number(high) - Number(open)) * 100 / Number(open) : undefined
@@ -12,7 +13,11 @@ const peakChange = (high?: string, open?: string) => Number(open) > 0 && Number(
 type Market = { tradeCount?: number; peakChange?: number; symbol: string; name: string; price: string; rawPrice?: number; change: number; quoteVolume?: number; tickSize?: number; listedAt?: number; pulse?: number; exchangeAt?: number; direction?: 'up' | 'down' }
 function App() {
   const [marketData, setMarketData] = useState<Market[]>([])
-  const [selected, setSelected] = useState('BTCUSDT')
+  const [selected, setSelected] = useState(() => {
+    const market = new URLSearchParams(window.location.search).get('market')
+    return market && /^[A-Z0-9]{2,24}USDT$/.test(market) ? market : 'BTCUSDT'
+  })
+  const [levelAlert, setLevelAlert] = useState<LevelAlertDraft>()
   const [chartSetup, setChartSetup] = useState<ScanRow | null>(null)
   const [marketError, setMarketError] = useState('')
   const [connection, setConnection] = useState('Підключення')
@@ -89,9 +94,10 @@ function App() {
       onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket} assistant={assistant}>
       {(geometry, policy) => <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`} geometry={geometry} policy={policy}
         symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice} tickSize={scanMarkets.find((item) => item.symbol === selected)?.tickSize}
-        focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} hunter />}
+        focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} onLevelAlert={(target) => setLevelAlert({ symbol: selected, target })} hunter />}
     </BreakoutScanner>}
     </LearningWorkspace>
+    <LevelAlertPanel draft={levelAlert} close={() => setLevelAlert(undefined)} markets={marketData} />
   </main>
 }
 

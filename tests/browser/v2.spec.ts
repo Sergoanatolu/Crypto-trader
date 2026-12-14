@@ -90,6 +90,10 @@ test('chart has no market data or analysis buttons and drawings still persist', 
   await page.locator('.manual-drawing-canvas').click({ position: { x: 100, y: 100 } })
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('vanta-drawings-v2-BTCUSDT') ?? '[]'))
   expect(saved.some((s: { tool: string }) => s.tool === 'ray')).toBe(true)
+  const line = saved.find((s: { tool: string }) => s.tool === 'ray')
+  await page.getByRole('button', { name: 'Сповіщення для вибраної лінії' }).click()
+  const alert = page.getByRole('dialog', { name: 'Сповіщення про рівень' })
+  await expect(alert.getByLabel('Ціна рівня')).toHaveValue(String(line.points[0].price))
 })
 test('selected depth and tape synchronize, clear gaps and stop when the panel is hidden', async ({ context, page }) => {
   let depth: WebSocketRoute | undefined

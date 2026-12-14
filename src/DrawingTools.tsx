@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Crosshair, TrendingUp, Minus, ArrowRight, Square, Pencil, Undo2, Trash2, Eye, EyeOff } from 'lucide-react'
+import { Crosshair, TrendingUp, Minus, ArrowRight, Square, Pencil, Undo2, Trash2, Eye, EyeOff, Bell } from 'lucide-react'
 import type { IChartApi, ISeriesApi, Logical, UTCTimestamp } from 'lightweight-charts'
 
 import { useSavedState } from './useSavedState'
@@ -18,7 +18,7 @@ const tools = [
   { id: 'brush', label: 'Пензель', icon: Pencil },
 ] as const
 
-export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChart; storageKey: string; autoLevels: Level[] }) {
+export function DrawingTools({ api, storageKey, autoLevels, onLevelAlert }: { api: DrawingChart; storageKey: string; autoLevels: Level[]; onLevelAlert?: (target: number) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [tool, setTool] = useState<Tool>('cursor')
   const [color, setColor] = useState('#22c9e6')
@@ -26,6 +26,7 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
   const [hidden, setHidden] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [shapes, setShapes, storageError] = useSavedState<Shape[]>(storageKey, [], decodeShapes)
+  const alertShape = shapes.find((shape) => shape.id === selected && (shape.tool === 'horizontal' || shape.tool === 'ray'))
   const draft = useRef<Shape | null>(null)
   const snapshot = useRef({ shapes, hidden, selected, autoLevels })
   useEffect(() => { snapshot.current = { shapes, hidden, selected, autoLevels } }, [shapes, hidden, selected, autoLevels])
@@ -140,6 +141,7 @@ export function DrawingTools({ api, storageKey, autoLevels }: { api: DrawingChar
   return <>
     <aside className="drawing-toolbar" aria-label="Інструменти малювання">
       {tools.map(({ id, label, icon: Icon }) => <button key={id} title={label} aria-label={label} aria-pressed={tool === id} className={tool === id ? 'active' : ''} onClick={() => { draft.current = null; setTool(id); setHidden(false) }}><Icon size={21} /></button>)}
+      {onLevelAlert && <button title="Сповіщення для вибраної лінії" aria-label="Сповіщення для вибраної лінії" disabled={!alertShape} onClick={() => alertShape && onLevelAlert(alertShape.points[0].price)}><Bell size={20} /></button>}
       <div className="drawing-divider" />
       <input aria-label="Колір малюнка" title="Колір малюнка" type="color" value={color} onChange={(event) => { setColor(event.target.value); setShapes((all) => all.map((s) => s.id === selected ? { ...s, color: event.target.value } : s)) }} />
       <select aria-label="Товщина лінії" title="Товщина лінії" value={width} onChange={(event) => { const value = Number(event.target.value); setWidth(value); setShapes((all) => all.map((s) => s.id === selected ? { ...s, width: value } : s)) }}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}px</option>)}</select>

@@ -26,7 +26,7 @@ import { defaultTimeframes, decodeTimeframes } from './timeframes'
 const frames = defaultTimeframes
 const displayBoundary = (value: number, tick?: number) => formatPrice(tick && tick > 0 ? Math.round(value / tick) * tick : value)
 
-export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, hunter = false, geometry = analysisConfig, policy = hunterDefaults }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; hunter?: boolean; geometry?: AnalysisConfig; policy?: HunterPolicy }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, onLevelAlert, hunter = false, geometry = analysisConfig, policy = hunterDefaults }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; onLevelAlert?: (target?: number) => void; hunter?: boolean; geometry?: AnalysisConfig; policy?: HunterPolicy }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -396,6 +396,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
   return <div ref={shell} className={`local-chart-shell auto-chart-shell${hunter ? ' chart-with-structure' : ''}${isFullscreen ? ' chart-fullscreen' : ''}`}>
     <div className="chart-header">
       <div className="local-chart-tools"><strong>{symbol}</strong><div className="chart-timeframes">{[...new Set([...visibleFrames, frame])].map((value) => <button key={value} className={frame === value ? 'tool-active' : ''} onClick={() => setFrame(value)}>{value}</button>)}</div><button ref={timeframeButton} type="button" title="Налаштувати таймфрейми" aria-label="Налаштувати таймфрейми" aria-expanded={editingFrames} aria-controls="timeframe-settings" onClick={() => setEditingFrames((value) => !value)}><Settings2 size={15} /></button>{!hunter && <button aria-pressed={showLevels} className={showLevels ? 'tool-active' : ''} onClick={() => { setSelectedLevel(null); setShowLevels((value) => !value) }}>Межі руху</button>}{hunter && <button aria-pressed={showDrawing} onClick={() => setShowDrawing((value) => !value)}>Малювання</button>}</div>
+      {onLevelAlert && <button type="button" className="chart-fullscreen-button chart-level-alert" title="Сповіщення про рівень" aria-label="Сповіщення про рівень" onClick={() => onLevelAlert(zone?.price ?? focused?.level.price)}>🔔</button>}
       <button ref={fullscreenButton} className="chart-fullscreen-button" type="button" aria-label={isFullscreen ? 'Вийти з повного екрана' : 'На повний екран'} title={isFullscreen ? 'Вийти з повного екрана (Esc)' : 'На повний екран'} aria-pressed={isFullscreen} disabled={fullscreenPending} onClick={() => { void toggleFullscreen() }}>
         {isFullscreen ? <Minimize size={21} /> : <Maximize size={21} />}
       </button>
@@ -430,6 +431,6 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     {showLevels && selectedInsight && insights && <LevelInsights key={`${identity}-${selectedInsight.level.sourceFrame}-${selectedInsight.level.kind}-${selectedInsight.level.time}`} error={error} items={[selectedInsight]} frame={frame} pending={false} unavailableFrames={insights.unavailableFrames} updatedAt={insights.updatedAt} onClose={() => setSelectedLevel(null)} volumeThreshold={alerts.volume} nearThreshold={alerts.near} onVolumeChange={alerts.setVolume} onNearChange={alerts.setNear} watched={alerts.watched.includes(watchKey(symbol, frame, selectedInsight))} onWatch={() => alerts.toggle(watchKey(symbol, frame, selectedInsight))} />}
     {drawingApi?.identity === identity && <TechnicalOverlay key={`analysis-${identity}`} api={drawingApi} symbol={symbol} frame={frame} focusedOnly={hunter} focusId={focusId} focusSetup={focused} structureLevel={zone} overview={overview} />}
     {drawingApi?.identity === identity && <ChartRuler key={identity} api={drawingApi} shell={shell} container={container} />}
-    {(!hunter || showDrawing) && drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} />}
+    {(!hunter || showDrawing) && drawingApi?.identity === `${symbol}-${frame}-${day}-${retry}` && <DrawingTools key={`drawings-${drawingApi.identity}`} api={drawingApi} autoLevels={showLevels ? boundaryItems.map((item) => item.level) : []} storageKey={`vanta-drawings-v2-${symbol}`} onLevelAlert={onLevelAlert} />}
   </div>
 }
