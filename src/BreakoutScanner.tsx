@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, scannerHunterDefaults, scannerLevel, hunterModes, hunterPolicyKey, isPreBreakout, qualifies, type HunterMode } from './analysis/hunter'
+import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, scannerHunterDefaults, scannerLevel, hunterModes, hunterPolicyKey, isPreBreakout, qualifies } from './analysis/hunter'
 import { analysisConfig, frameSeconds, scanFrames, touchRanges } from './analysis/config'
 import { appendRecords, readActiveLocks, readRecords, readSignalLock, saveSignalLocks, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import type { Invalidation, SignalLock } from './analysis/signalStability'
@@ -19,6 +19,10 @@ import { OrderFlowPanel, PanelFullscreen } from './OrderFlowPanel'
 import { MarketList } from './MarketList'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
+import { upcomingBreakout } from './analysis/breakoutForecast'
+
+const scannerModes = ['FORECAST', ...hunterModes] as const
+type ScannerView = typeof scannerModes[number]
 
 type Progress = {
   type: 'progress'; completed: number; total: number; failed: number; coveredPairs: number; totalPairs: number
@@ -50,7 +54,8 @@ function signalAge(at: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - at) / 1000))
   return seconds < 60 ? `${seconds} с` : seconds < 3600 ? `${Math.floor(seconds / 60)} хв` : `${Math.floor(seconds / 3600)} год`
 }
-const modeLabels: Record<HunterMode, string> = {
+const modeLabels: Record<ScannerView, string> = {
+  FORECAST: 'Майбутні пробої',
   LEVELS: 'Рівні',
   'NEAR LEVEL': 'Біля рівня',
   READY: 'Радар пробоїв',
@@ -167,7 +172,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [touchDraft, setTouchDraft] = useState(geometry)
   const [watch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
-  const [mode, setMode] = useState<HunterMode>('BREAKOUT')
+  const [mode, setMode] = useState<ScannerView>('FORECAST')
   const [listMode, setListMode] = useState<'markets' | 'signals'>('markets')
   const [direction, setDirection] = useSavedState<'ALL' | Direction>('breakout-hunter-direction-v5', 'ALL', (value) => value === 'LONG' || value === 'SHORT' ? value : 'ALL')
   const [query, setQuery] = useState('')
@@ -329,14 +334,19 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   }, [running, symbols, configKey, windows])
 
   const marketMap = useMemo(() => new Map(markets.map((market) => [market.symbol, market])), [markets])
-  const { groups, duplicates } = useMemo(() => {
-    const result: Record<HunterMode, ScanRow[]> = { LEVELS: [], 'NEAR LEVEL': [], READY: [], BREAKOUT: [], RETEST: [] }
+  const { groups, duplicates, forecasts } = useMemo(() => {
+    const result: Record<ScannerView, ScanRow[]> = { FORECAST: [], LEVELS: [], 'NEAR LEVEL': [], READY: [], BREAKOUT: [], RETEST: [] }
+    const forecasts = new Map<string, NonNullable<ReturnType<typeof upcomingBreakout>>>()
     for (const rows of Object.values(entries)) for (const item of rows) {
       if (direction !== 'ALL' && direction !== item.direction) continue
       if (query && !item.symbol.includes(query.trim().toUpperCase())) continue
       const market = marketMap.get(item.symbol)
       const browserPrice = market?.exchangeAt && market.exchangeAt > (item.radar?.exchangeEventAt ?? item.updatedAt * 1000)
         && now - market.exchangeAt <= radarPolicy.ttlMs ? market.price : undefined
+      if (running && item.levelScore >= policy.minNearQuality && item.level.touches >= policy.minTouches) {
+        const estimate = upcomingBreakout(item, now, browserPrice)
+        if (estimate) { forecasts.set(item.id, estimate); result.FORECAST.push(item) }
+      }
       if (running && item.boundaryType === 'horizontal') {
         const candidate = browserPrice ? { ...item, livePrice: browserPrice,
           level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
@@ -358,7 +368,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         || marketRejections({ ...activityOf(market), direction: row.direction }, now, policy.minVolume, radarPolicy.selection).length)) continue
       if (classified) result[classified].push(row)
     }
-    const duplicates: Partial<Record<HunterMode, number>> = {}
+    const duplicates: Partial<Record<(typeof hunterModes)[number], number>> = {}
     for (const stage of hunterModes) {
       const candidates = result[stage].length
       result[stage] = topSetups(result[stage], true, true, true)
@@ -371,7 +381,15 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     result.LEVELS.sort((a, b) => a.level.distancePct - b.level.distancePct || b.levelScore - a.levelScore)
     result.READY.sort((a, b) => Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal')
       || selectionPriority(b) - selectionPriority(a) || rank(b) - rank(a))
-    return { groups: result, duplicates }
+    result.FORECAST.sort((a, b) => forecasts.get(a.id)!.minutes - forecasts.get(b.id)!.minutes || b.levelScore - a.levelScore)
+    const seen = new Set<string>()
+    result.FORECAST = result.FORECAST.filter(row => {
+      const key = row.symbol + ':' + row.direction
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return { groups: result, duplicates, forecasts }
   }, [entries, marketMap, now, policy, radarPolicy, geometry, direction, query, running, aiRanks])
   const activity = useMemo(() => {
     const counts = { LONG: 0, SHORT: 0 }
@@ -441,7 +459,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   return <section className="hunter-workspace" aria-label="Сканер пробоїв">
     <header className="hunter-bar">
       <div className="hunter-modes" role="group" aria-label="Стадія">
-        {hunterModes.map((item) => <button key={item} data-scanner-mode={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{item === 'LEVELS' ? `Рівні · ${policy.minTouches}+ дот.` : modeLabels[item]} <b>{groups[item].length}</b></button>)}
+        {scannerModes.map((item) => <button key={item} data-scanner-mode={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{item === 'LEVELS' ? `Рівні · ${policy.minTouches}+ дот.` : modeLabels[item]} <b>{groups[item].length}</b></button>)}
       </div>
       <label>Напрямок <select value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
         <option value="ALL">Усі</option><option>LONG</option><option>SHORT</option>
@@ -629,6 +647,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         </div>
         {listMode === 'signals' && <>
         <div className="radar-row-decision">Монети {new Set(rows.map((row) => row.symbol)).size} · формації {rows.length}</div>
+        {mode === 'FORECAST' && <p className="radar-row-decision">10 хв – 3 год. Експериментальна оцінка за поточним рухом, не гарантія пробою.</p>}
         <details className="radar-row-decision" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
           <summary>Історія сигналів</summary>
           {!historySignal && <>
@@ -678,7 +697,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           </> : <p>Чекаємо живу оцінку підготовки.</p>}
         </details>}
         <div className="scanner-table-scroll" ref={list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
-          {!rows.length && <p className="scanner-empty">{running && mode === 'READY' && radarPolicy.selection.enabled
+          {!rows.length && mode === 'FORECAST' && <p className="scanner-empty">{running ? 'Поки немає рівнів, які ціна може перетнути за 10 хв – 3 год.' : 'Запусти сканер, щоб знайти потенційні пробої.'}</p>}
+          {!rows.length && mode !== 'FORECAST' && <p className="scanner-empty">{running && mode === 'READY' && radarPolicy.selection.enabled
             && !activity.LONG && !activity.SHORT ? 'Жодна пара не пройшла добовий відбір. Перевірені рівні доступні у вкладці «Рівні».'
             : running ? 'У цій стадії немає ситуацій за поточними порогами.' : 'Запустіть сканування ф’ючерсів.'}</p>}
           <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
@@ -690,7 +710,10 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }}
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
-              {mode === 'LEVELS' ? <>
+              {mode === 'FORECAST' ? <>
+                <span>Орієнтир: {forecasts.get(row.id)!.from}–{forecasts.get(row.id)!.to} хв</span>
+                <small>Рівень {formatPrice(forecasts.get(row.id)!.edge)} · {forecasts.get(row.id)!.distancePct.toFixed(2)}% до межі · {row.level.touches} дот.</small>
+              </> : mode === 'LEVELS' ? <>
                 <span>{row.direction === 'LONG' ? 'Опір' : 'Підтримка'} · {formatPrice(row.level.price)} · {row.level.frame}</span>
                 <small>{row.level.touches} дот. · {row.level.distancePct.toFixed(2)}% до межі{row.level.touchHistory?.pending && ' · тест триває'}</small>
               </> : <><span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row) == null ? formatPrice(row.level.price) : `${stageScore(row)!.toFixed(1)}/100`}</span>
@@ -709,7 +732,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         enabled={showFlow || (running && radarPolicy.minLiquidity > 0)} visible={showFlow} onHide={() => setShowFlow(false)} />
       </aside>
     </div>
-    {noticeVisible && notice && <div className="scanner-notices hunter-notice" role="status">
+    {mode !== 'FORECAST' && noticeVisible && notice && <div className="scanner-notices hunter-notice" role="status">
       {notice.symbol} · {notice.frame} · {notice.direction} · {statusLabels[notice.status] ?? notice.status} · {formatPrice(notice.level.price)}
       {' · '}{new Date((notice.eventAt ?? notice.updatedAt) * 1000).toLocaleTimeString('uk-UA')} · {notice.formation}
       <button onClick={() => setNotice(null)}>Закрити</button>

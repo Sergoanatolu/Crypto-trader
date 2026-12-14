@@ -33,6 +33,7 @@ export type ScanRow = Setup & import('./breakoutSelection.ts').Activity & {
   sniperPolicy?: import('./radar.ts').SniperSettings; sniperRejection?: string | null
   dataQuality?: 'closed' | 'live' | 'repairing'; rejected?: string[]; hunterPolicy?: import('./hunter.ts').HunterPolicy;
   priceSource?: import('./hotStreams.ts').PriceEvent['source'];
+  forecastMotion?: import('./breakoutForecast.ts').ForecastMotion
   radar?: import('./preBreakout.ts').RadarObservation; tickSize?: number; takerImbalance?: number; firstCrossAt?: number; weeklyRequired?: boolean;
 }
 export type AnalysisInput = { symbol: string; frame: string; bars: Bar[]; now?: number; higherBars?: Bar[]; higherFrame?: string; benchmarkBars?: Bar[]; quoteVolume?: number; hunterPolicy?: import("./hunter.ts").HunterPolicy; higherSeries?: { frame: string; bars: Bar[] }[]; tickSize?: number; earlyTracking?: boolean; includeLevels?: boolean; tickBuffer?: number; weekly?: import('./weeklyStructure.ts').WeeklyStructure; structureWindows?: import('./weeklyStructure.ts').StructureWindows }

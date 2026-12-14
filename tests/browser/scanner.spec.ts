@@ -25,9 +25,9 @@ test('manual pair selection works without starting the scanner', async ({ page, 
   await page.goto('./')
   await expect(page.locator('.hunter-brand')).toHaveText('Crypto Trader')
   await expect(page.getByRole('button', { name: 'Ліквідність', exact: true })).toHaveCount(0)
-  await expect(page.locator('.hunter-modes button')).toHaveCount(5)
+  await expect(page.locator('.hunter-modes button')).toHaveCount(6)
   await expect(page.getByRole('button', { name: /^Рівні · 3\+/ })).toBeVisible()
-  await expect(page.locator('[data-scanner-mode=BREAKOUT]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-scanner-mode=FORECAST]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.local-chart')).toBeVisible()
   await expect(page.locator('.hunter-rvol')).toBeVisible()
   await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETH')
@@ -80,7 +80,7 @@ test('API limits are visible and scanning can be cancelled during cooldown', asy
   await page.goto('./')
   await expect(page.getByRole('alert')).toContainText('Binance')
   await page.locator('.hunter-bar > button').first().click()
-  await expect(page.locator('[data-scanner-mode=BREAKOUT]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-scanner-mode=FORECAST]')).toHaveAttribute('aria-pressed', 'true')
   await page.locator('[data-scanner-mode=READY]').click()
   await expect(page.locator('[data-scanner-mode=READY]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.scanner-progress')).toContainText('Binance', { timeout: 20000 })
@@ -147,4 +147,48 @@ test('a complete 600-pair cycle is virtualized and deduplicated', async ({ page,
   await expect(page.locator('.hunter-feed')).toContainText('600/600')
   await page.locator('.hunter-bar > button').first().click()
   expect(errors).toEqual([])
+})
+
+test('future breakout view shows a time band and removes a crossed candidate', async ({ page, context }) => {
+  await markets(context)
+  await context.addInitScript(() => {
+    const NativeWorker = window.Worker
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (!String(url).includes('scanner.worker')) return
+        const nativePost = this.postMessage.bind(this)
+        this.postMessage = (message: { type: string }) => {
+          if (message.type !== 'start') return nativePost(message)
+          const now = Date.now()
+          const row = {
+            id: 'forecast-btc', symbol: 'BTCUSDT', frame: '5m', direction: 'LONG', status: 'WATCHING', price: 99.4,
+            levelScore: 75, updatedAt: now / 1000, checkedAt: now, level: {
+              price: 100, low: 99.9, high: 100, touches: 3, distancePct: .6, distanceATR: 2.4, breakTime: null, confirmedAt: null,
+            },
+            forecastMotion: { at: now - 20, ttlMs: 60000, speed: .015, atr: .25 },
+          }
+          const publish = (rows: unknown[]) => this.dispatchEvent(new MessageEvent('message', { data: {
+            type: 'result', symbol: 'BTCUSDT', frame: '5m', rows, alerts: [],
+            records: { snapshots: [], events: [] }, outcomes: [],
+          } }))
+          publish([row])
+          window.addEventListener('test-cross', () => publish([{
+            ...row, status: 'BREAKOUT', firstCrossAt: Date.now(),
+            level: { ...row.level, breakTime: Date.now() / 1000 },
+          }]), { once: true })
+        }
+      }
+    }
+  })
+  await page.goto('./')
+  await expect(page.locator('[data-scanner-mode=FORECAST]')).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('.hunter-bar > button').first().click()
+  const row = page.locator('[data-model-id=forecast-btc]')
+  await expect(row).toContainText('BTCUSDT')
+  await expect(row).toContainText('30–60 хв')
+  await page.evaluate(() => window.dispatchEvent(new Event('test-cross')))
+  await expect(row).toHaveCount(0)
+  await page.locator('[data-scanner-mode=BREAKOUT]').click()
+  await expect(row).toBeVisible()
 })
