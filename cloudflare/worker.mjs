@@ -6,7 +6,7 @@ import { binanceLevelQuotes, validSubscription } from '../server/push-common.mjs
 
 const api = '/alert-api/'
 const stateKey = 'monitor-v1'
-const blank = () => ({ alerts: [], devices: [], pairs: [], tasks: [], lastQuote: 0, marketError: false })
+const blank = () => ({ alerts: [], devices: [], pairs: [], tasks: [], lastQuote: 0, marketError: false, marketIssue: null })
 const hash = value => createHash('sha256').update(value).digest()
 const token = value => typeof value === 'string' && /^[\w-]{43}$/.test(value)
 const response = (status, data) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
@@ -117,11 +117,12 @@ export class PriceAlerts extends DurableObject {
     if (force || state.devices.length && state.alerts.some(row => row.status === 'armed')) {
       try {
         const quotes = await binanceLevelQuotes()
-        if (!quoteIsFresh(quotes.get('BTCUSDT'), Date.now()) && ![...quotes.values()].some(q => quoteIsFresh(q, Date.now()))) throw Error('stale-market')
+        if (!quoteIsFresh(quotes.get('BTCUSDT'), Date.now()) && ![...quotes.values()].some(q => quoteIsFresh(q, Date.now()))) throw Object.assign(Error('stale-market'), { marketReason: 'stale-quotes' })
         await this.change(current => {
           const now = Date.now()
           current.lastQuote = now
           current.marketError = false
+          current.marketIssue = null
           current.alerts = current.alerts.map(row => {
             const updated = updateLevelAlert(row, quotes.get(row.symbol), now)
             if (updated !== row && updated.status === 'fired') for (const device of current.devices) this.queue(current, device.id, {
@@ -133,8 +134,11 @@ export class PriceAlerts extends DurableObject {
           })
           return { write: true }
         })
-      } catch {
-        await this.change(current => { current.marketError = true; return { write: true } })
+      } catch (error) {
+        const issue = Number.isInteger(error?.marketStatus) ? 'binance-http-' + error.marketStatus
+          : error?.name === 'TimeoutError' ? 'timeout' : error?.marketReason === 'stale-quotes' ? 'stale-quotes'
+          : error?.marketReason === 'invalid-response' || error?.name === 'SyntaxError' ? 'invalid-response' : 'network-error'
+        await this.change(current => { current.marketError = true; current.marketIssue = issue; return { write: true } })
       }
     }
     await this.flush()
@@ -168,12 +172,12 @@ export class PriceAlerts extends DurableObject {
       if (!this.authorized(request)) return response(401, { error: 'owner-key' })
       if (path === api + 'owner' && method === 'GET') {
         const state = await this.load()
-        return response(200, { available: true, alerts: decodeLevelAlerts(state.alerts), devices: state.devices.map(deviceInfo), marketError: state.marketError, lastQuote: state.lastQuote })
+        return response(200, { available: true, alerts: decodeLevelAlerts(state.alerts), devices: state.devices.map(deviceInfo), marketError: state.marketError, marketIssue: state.marketIssue ?? null, lastQuote: state.lastQuote })
       }
       if (path === api + 'market-test' && method === 'POST') {
         await this.poll(true)
         const state = await this.load()
-        return response(state.marketError ? 502 : 200, { lastQuote: state.lastQuote, marketError: state.marketError })
+        return response(state.marketError ? 502 : 200, { lastQuote: state.lastQuote, marketError: state.marketError, marketIssue: state.marketIssue ?? null })
       }
       if (path === api + 'pairs' && method === 'POST') {
         const code = randomBytes(32).toString('base64url'), expiresAt = Date.now() + 600000

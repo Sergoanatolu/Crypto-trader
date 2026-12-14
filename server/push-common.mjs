@@ -15,8 +15,8 @@ export async function binanceLevelQuotes() {
   const response = await fetch('https://fapi.binance.com/fapi/v2/ticker/price', {
     signal: AbortSignal.timeout(4500), redirect: 'manual', headers: { Accept: 'application/json' },
   })
-  if (!response.ok) throw Error('Market data HTTP ' + response.status)
+  if (!response.ok) throw Object.assign(Error('Market data HTTP ' + response.status), { marketStatus: response.status })
   const body = await response.json()
-  if (!Array.isArray(body)) throw Error('Market data does not contain prices')
+  if (!Array.isArray(body)) throw Object.assign(Error('Market data does not contain prices'), { marketReason: 'invalid-response' })
   return new Map(body.map(row => [row.symbol, { price: Number(row.price), at: Number(row.time) }]))
 }

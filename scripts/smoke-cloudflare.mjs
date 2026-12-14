@@ -6,7 +6,7 @@ import * as webpush from 'web-push'
 
 const keys = webpush.generateVAPIDKeys()
 const owner = randomBytes(32).toString('base64url')
-let price = 98, deliveries = 0, quoteCalls = 0
+let price = 98, deliveries = 0, quoteCalls = 0, marketStatus = 200
 const settings = { PUSH_OWNER_KEY: owner, VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey, VAPID_SUBJECT: 'mailto:test@example.org' }
 const child = 'crypto-smoke'
 const mf = new Miniflare({ telemetry: { enabled: false }, workers: [{
@@ -25,6 +25,7 @@ const mf = new Miniflare({ telemetry: { enabled: false }, workers: [{
     const url = new URL(request.url)
     if (url.origin === 'https://fapi.binance.com' && url.pathname === '/fapi/v2/ticker/price') {
       quoteCalls++
+      if (marketStatus !== 200) return Response.json({ message: 'upstream failure, not relayed' }, { status: marketStatus })
       return Response.json([{ symbol: 'BTCUSDT', price: String(price), time: Date.now() }])
     }
     if (url.origin === 'https://fcm.googleapis.com' && url.pathname === '/fcm/send/test-device'
@@ -68,5 +69,10 @@ try {
   assert.equal(data.alerts[0].status, 'fired')
   assert.equal('subscription' in data.devices[0], false)
   assert.ok(quoteCalls >= 3)
+  marketStatus = 451
+  const upstreamError = await post('alert-api/market-test', {}, true)
+  assert.equal(upstreamError.status, 502)
+  assert.equal((await upstreamError.json()).marketIssue, 'binance-http-451')
+  assert.equal((await post('alert-api/market-test', {})).status, 401)
   console.log('Cloudflare runtime: SQLite + cron + pairing + one encrypted approach notification verified with a simulated provider')
 } finally { await mf.dispose() }
