@@ -282,4 +282,18 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .level-alert-background label { margin:6px 0; }
 .level-alert-background input { padding:5px; }
 
+.android-alerts { padding:12px; border:1px solid #3f6552; border-radius:6px; background:#19261f; }
+.android-alerts p { margin:8px 0 0; color:#c0cec5; line-height:1.45; }
+.android-alerts p[role=alert] { color:#f8cc6b; }
+.android-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.android-line span { color:#80e5b1; }
+.android-actions { margin-top:8px; }
+.android-download { display:flex; flex-wrap:wrap; gap:8px; align-items:center; color:#c0cec5; }
+.android-download a { padding:9px 10px; border:1px solid #65977c; border-radius:4px; background:#212a24; color:#a3ebc5; text-decoration:none; font-weight:600; }
+.android-download a:hover,.android-download a:focus-visible { border-color:#a3ebc5; text-decoration:underline; }
+.level-alert-dialog .android-actions button { padding:9px 10px; }
+.android-line input { flex:1 0 155px; padding:7px; border:1px solid #46544b; border-radius:4px; background:#101713; color:#fff; font:600 16px monospace; letter-spacing:.08em; }
+.level-alert-dialog .android-line button { color:#102019; border-color:#7edcac; background:#7edcac; font-weight:600; }
+.android-alerts p + .android-line,.android-alerts > button { margin-top:8px; }
+
 .chart-push-level { padding: 4px 12px; color: #f8cc6b; font-size: 13px; }

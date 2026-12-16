@@ -40,8 +40,8 @@ export function BackgroundControls({ cloud, connectNotifications }: {
   })
   const statuses = { armed: 'Очікує', fired: 'Перетнув поріг сповіщення', passed: 'Рівень уже пройдено' }
   return <details className="level-alert-background">
-    <summary>Фонові сповіщення ПК → телефон</summary>
-    {cloud.available === false ? <p>Фоновий сервер недоступний. Локальний режим працює, поки сторінка отримує ціни.</p> : <>
+    <summary><span>Фонові сповіщення ПК → телефон</span> · Web Push</summary>
+    {cloud.available === false ? <p>Сервер Web Push недоступний. Синхронізація із застосунком Android працює окремо.</p> : <>
     {cloud.connected ? <>
       <p>Нові рівні з цього браузера зберігаються на сервері. Старі локальні правила не перенесено.</p>
       <button type="button" disabled={busy} onClick={() => void run(async () => setPair(await cloud.makePair()))}>Створити код для телефона</button>

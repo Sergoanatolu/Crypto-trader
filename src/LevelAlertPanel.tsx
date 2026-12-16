@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatPrice } from './prices'
 import { BackgroundControls } from './backgroundAlerts'
+import { AndroidAlerts } from './AndroidAlerts'
 import { useBackgroundAlerts } from './useBackgroundAlerts'
 import { armLevelAlert, decodeLevelAlerts, updateLevelAlert, validTarget, type LevelAlert, type LevelQuote } from './levelAlerts'
 
@@ -136,7 +137,7 @@ export function LevelAlertPanel({ draft, close, markets }: { draft?: LevelAlertD
       setPermission(next)
       if (next !== 'granted') return
       const worker = await connectNotifications()
-      await worker.showNotification('CryptoTrader: сповіщення ввімкнено', { body: 'Це тест. Тримай сайт відкритим для відстеження ціни.', tag: 'price-alert-test' })
+      await worker.showNotification('CryptoTrader: сповіщення ввімкнено', { body: 'Це тест сповіщень у браузері. Для них тримай вкладку відкритою.', tag: 'price-alert-test' })
       setNote('Тестове сповіщення надіслано.')
     } catch { setNote('Не вдалося показати системне сповіщення. Перевір налаштування браузера.') }
   }
@@ -145,10 +146,11 @@ export function LevelAlertPanel({ draft, close, markets }: { draft?: LevelAlertD
     {note && !draft && <div className="level-alert-toast" role="status">{note}<button type="button" onClick={() => setNote('')} aria-label="Приховати повідомлення">×</button></div>}
     <dialog className="level-alert-dialog" ref={dialog} onCancel={(event) => { event.preventDefault(); close() }} aria-label="Сповіщення про рівень">
       <header><strong>Сповіщення про рівень {draft?.symbol}</strong><button type="button" onClick={close} aria-label="Закрити сповіщення">×</button></header>
-      <p>{cloud.connected ? 'Нові рівні стежаться на сервері, навіть із закритим сайтом.' : 'Локальний режим: одне сповіщення до перетину рівня, поки сайт отримує котирування.'}</p>
+      <p>{cloud.connected ? 'Нові рівні відстежуються на сервері Web Push, навіть із закритим сайтом.' : 'Сайт попередить про наближення до рівня один раз, поки вкладка отримує ціни.'}</p>
+      <AndroidAlerts alerts={alerts} update={update} webPush={cloud.connected} />
       <BackgroundControls cloud={cloud} connectNotifications={connectNotifications} />
       <button type="button" onClick={() => void enable()} disabled={permission === 'denied' || permission === 'unsupported'}>
-        {permission === 'granted' ? 'Тест сповіщення' : 'Дозволити сповіщення'}
+        {permission === 'granted' ? 'Тест сповіщення в браузері' : 'Дозволити сповіщення в браузері'}
       </button>
       {permission === 'denied' && <p>Браузер заблокував сповіщення. Це можна змінити в дозволах сайту.</p>}
       {permission === 'unsupported' && <p>Системні сповіщення тут недоступні. Спрацювання буде видно в списку.</p>}
