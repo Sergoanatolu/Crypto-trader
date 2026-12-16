@@ -193,7 +193,7 @@ test('a complete 600-pair cycle is virtualized and deduplicated', async ({ page,
   expect(errors).toEqual([])
 })
 
-test('only preparation and fresh crossings appear together and replace the same setup', async ({ page, context }) => {
+test('one list labels forecasts, watches, warnings, crossings and retests without duplicating one setup', async ({ page, context }) => {
   await markets(context)
   await context.addInitScript(() => {
     localStorage.setItem('breakout-hunter-radar-v5', JSON.stringify({ selection: { enabled: false } }))
@@ -223,10 +223,14 @@ test('only preparation and fresh crossings appear together and replace the same 
           const crossed = { ...row, status: 'BREAKOUT', firstCrossAt: now, livePrice: 100.1,
             level: { ...row.level, breakTime: now / 1000 } }
           const other = { ...crossed, symbol: 'ETHUSDT', id: 'other', status: 'CONFIRMED', confirmed: true }
-          const excluded = ['RETEST', 'LATE', 'INVALIDATED', 'FALSE_BREAKOUT'].map(status =>
+          const retest = { ...other, status: 'RETEST', level: { ...other.level, retestAt: now / 1000 } }
+          const near = { ...row, status: 'APPROACHING', radar: { ...warning.radar, stage: 'APPROACHING', nearEligible: true } }
+          const excluded = ['LATE', 'INVALIDATED', 'FALSE_BREAKOUT'].map(status =>
             ({ ...crossed, status, id: status, symbol: status, level: { ...crossed.level, retestAt: now / 1000 } }))
-          publish([row, ...excluded, { ...crossed, id: 'old', firstCrossAt: now - 601000 }])
-          window.addEventListener('test-prepare', () => publish([warning, other, ...excluded]), { once: true })
+          publish([row, ...excluded, { ...crossed, id: 'old', firstCrossAt: now - 601000 },
+            { ...retest, level: { ...retest.level, retestAt: now / 1000 - 601 } }])
+          window.addEventListener('test-near', () => publish([row, near, other, retest]), { once: true })
+          window.addEventListener('test-prepare', () => publish([warning, near, other, ...excluded]), { once: true })
           window.addEventListener('test-cross', () => publish([warning, crossed, other]), { once: true })
           window.addEventListener('test-return', () => publish([{ ...crossed, livePrice: row.price }, other]), { once: true })
         }
@@ -237,11 +241,21 @@ test('only preparation and fresh crossings appear together and replace the same 
   await page.getByRole('button', { name: 'Сканувати всі пари' }).click()
   const signals = page.locator('.scanner-table-row')
   const row = page.locator('[data-model-id=forecast-btc]')
-  await expect(page.locator('.scanner-empty')).toContainText('Поки немає')
+  await expect(signals).toHaveCount(1)
+  await expect(row).toContainText('Прогноз · 30–60 хв')
+  await page.evaluate(() => window.dispatchEvent(new Event('test-near')))
+  await expect(row).toContainText('Біля рівня')
+  await expect(row).toContainText('прогноз 30–60 хв')
+  await expect(signals).toHaveCount(2)
+  await expect(signals.first()).toContainText('Ретест')
+  await expect(page.locator('.scanner-progress')).toHaveAttribute('data-qualified-early', '0')
+  await expect(page.locator('.scanner-progress')).toHaveAttribute('data-breakouts', '0')
   await page.evaluate(() => window.dispatchEvent(new Event('test-prepare')))
   await expect(signals).toHaveCount(2)
   await expect(signals.first()).toContainText('Підготовка')
   await expect(signals.last()).toContainText('Підтверджений пробій')
+  await expect(page.locator('.scanner-progress')).toHaveAttribute('data-qualified-early', '1')
+  await expect(page.locator('.scanner-progress')).toHaveAttribute('data-breakouts', '1')
   await page.evaluate(() => window.dispatchEvent(new Event('test-cross')))
   await expect(row).toHaveAttribute('data-status', 'BREAKOUT')
   await expect(signals).toHaveCount(2)

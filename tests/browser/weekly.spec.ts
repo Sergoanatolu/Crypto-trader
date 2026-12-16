@@ -97,7 +97,7 @@ test('the weekly chart fits all three historical tests and distinguishes a pendi
 })
 
 const archive = new URL('../../artifacts/structure-BTCUSDT-1796860800.json', import.meta.url)
-if (existsSync(archive)) test('a monitored weekly support remains selectable on the chart without entering the breakout list', async ({ context, page }) => {
+if (existsSync(archive)) test('the unified list opens the monitored weekly support with all three touches', async ({ context, page }) => {
   const at = 1795584660, symbol = 'BTCUSDT'
   const levelId = '5m:low:1795328700', modelId = `${symbol}:${levelId}`
   const minutes = (JSON.parse(readFileSync(archive, 'utf8')) as Bar[]).filter((b) => b.time < at)
@@ -159,10 +159,12 @@ if (existsSync(archive)) test('a monitored weekly support remains selectable on 
   }, { symbol, last, at })
   await expect(root).toHaveAttribute('data-test-support', 'APPROACHING/SHORT/58943/3')
   await expect(page.getByRole('button', { name: 'Пробої', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator(`[data-model-id="${modelId}"]`)).toHaveCount(0)
-  const selector = page.getByRole('combobox', { name: 'Значущі рівні' })
-  await selector.selectOption(levelId)
-  await expect(selector.locator('option:checked')).toContainText('SHORT · 58,943 · 3 дот.')
+  const row = page.locator(`[data-model-id="${modelId}"]`)
+  await expect(row).toContainText('Біля рівня')
+  await expect(row).toContainText('58,943 · 3 дот.')
+  await expect(page.locator('[data-stage="level"]').first()).toContainText('Рівень опору')
+  await row.click()
+  await expect(page.locator('.chart-structure-tools')).toContainText('SHORT · 58,943 · 3 дот.')
   await expect(page.locator('canvas.technical-canvas')).toHaveAttribute('data-valid-touches', '3')
   await expectNumberedTouches(page.locator('canvas.technical-canvas'))
   await page.screenshot({ path: 'artifacts/activity-levels.png' })

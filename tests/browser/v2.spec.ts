@@ -166,7 +166,7 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     && !priorImpulse(row, closed, 300) && !crossedInBars(row, closed, 300))!
   expect(model).toBeDefined()
   expect(model.level.touches).toBe(3)
-  await expect(page.locator(`button[data-model-id="${model.id}"]`)).toHaveCount(0)
+  await expect(page.locator(`button[data-model-id="${model.id}"][data-stage="ready"]`)).toHaveCount(0)
   await expect.poll(async () => {
     for (const worker of page.workers()) {
       if (await worker.evaluate(() => (globalThis as unknown as { __testSockets: { url: string }[] }).__testSockets.some((s) => s.url.includes('btcusdt@aggTrade')))) return true
@@ -205,7 +205,8 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     }
   }), id)
   await expect.poll(recorded).toContainEqual({ type: 'stage', status: 'APPROACHING', touches: 3 })
-  await expect(episode).toHaveCount(0)
+  await expect(episode).toHaveAttribute('data-stage', 'near')
+  await expect(episode).toContainText('Біля рівня')
   const trade = await send(crossingBars.at(-1)!.close)
   await expect(episode).toHaveAttribute('data-status', 'BREAKOUT')
   await expect(episode).toContainText('3 дот.')

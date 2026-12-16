@@ -27,9 +27,11 @@ export function relatedLevels(a: ScanRow, b: ScanRow, crossFrame = true) {
   }
   return overlap(at) && overlap(start)
 }
-export function topSetups(rows: ScanRow[], grouped = true, related = false, preferHorizontal = false) {
+export function topSetups<T extends ScanRow>(rows: T[], grouped = true, related = false, preferHorizontal = false,
+  stagePriority?: (row: T) => number) {
   const score = (row: ScanRow) => isPreBreakout(row) ? row.setupScore ?? 0 : row.confirmationScore ?? 0
-  const priority = (a: ScanRow, b: ScanRow) => preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0
+  const priority = (a: T, b: T) => (stagePriority && stagePriority(a) - stagePriority(b))
+    || (preferHorizontal ? Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal') : 0)
   const ordered = [...rows].sort((a, b) => related ? priority(a, b) || score(b) - score(a) || b.levelScore - a.levelScore
     || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id) : priority(a, b) || b.breakoutScore - a.breakoutScore)
   const exact = new Set<string>()
@@ -40,12 +42,12 @@ export function topSetups(rows: ScanRow[], grouped = true, related = false, pref
     return true
   })
   if (!grouped) return ranked
-  const groups: ScanRow[] = []
-  const byMarket = new Map<string, ScanRow[]>()
+  const groups: T[] = []
+  const byMarket = new Map<string, T[]>()
   for (const row of ranked) {
     const key = related ? `${row.symbol}:${row.direction}` : `${row.symbol}:${row.direction}:${row.confirmed}`
     const bucket = byMarket.get(key) ?? []
-    const match = bucket.find((other) => relatedLevels(other, row, related))
+    const match = bucket.find((other) => related && row.id === other.id || relatedLevels(other, row, related))
     if (match) {
       if (match.frame !== row.frame) match.relatedFrames = [...new Set([match.frame, ...(match.relatedFrames ?? []), row.frame, ...(row.relatedFrames ?? [])])]
       continue

@@ -154,11 +154,15 @@ export function scannerLevel(row: ScanRow, policy: HunterPolicy, cfg: AnalysisCo
     && testedLevel(row.level, now / 1000, row.weeklyContext.hours, cfg, Math.max(3, policy.minTouches), policy.minHistoryBars)
 }
 
-export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
+export function hasCurrentLevel(row: ScanRow, policy: HunterPolicy, now: number) {
   if (!dataCurrent(row, now) || row.levelScore < policy.minNearQuality || row.level.touches < policy.minTouches
-    || row.level.geometricCross || row.level.swept) return null
-  if (row.weeklyRequired && !row.weeklyContext?.complete) return null
-  if (row.weeklyContext && weeklyContacts(row.level, now / 1000, row.weeklyContext.hours).length < Math.max(3, policy.minTouches)) return null
+    || row.level.geometricCross || row.level.swept) return false
+  if (row.weeklyRequired && !row.weeklyContext?.complete) return false
+  return !row.weeklyContext || weeklyContacts(row.level, now / 1000, row.weeklyContext.hours).length >= Math.max(3, policy.minTouches)
+}
+
+export function qualifies(row: ScanRow, policy: HunterPolicy, now: number) {
+  if (!hasCurrentLevel(row, policy, now)) return null
   const price = row.livePrice ?? row.price
   const edge = edgeAt(row.level, row.direction, now / 1000)
   const outside = row.direction === 'LONG' ? price > edge : price < edge
