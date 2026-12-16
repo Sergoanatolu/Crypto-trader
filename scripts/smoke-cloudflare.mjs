@@ -26,7 +26,8 @@ const mf = new Miniflare({ telemetry: { enabled: false }, workers: [{
     if (url.origin === 'https://fapi.binance.com' && url.pathname === '/fapi/v2/ticker/price') {
       quoteCalls++
       if (marketStatus !== 200) return Response.json({ message: 'upstream failure, not relayed' }, { status: marketStatus })
-      return Response.json([{ symbol: 'BTCUSDT', price: String(price), time: Date.now() }])
+      const quote = { symbol: 'BTCUSDT', price: String(price), time: Date.now() }
+      return Response.json(url.searchParams.has('symbol') ? quote : [quote])
     }
     if (url.origin === 'https://fcm.googleapis.com' && url.pathname === '/fcm/send/test-device'
       && request.method === 'POST' && request.headers.get('content-encoding') === 'aes128gcm') {
@@ -69,6 +70,10 @@ try {
   assert.equal(data.alerts[0].status, 'fired')
   assert.equal('subscription' in data.devices[0], false)
   assert.ok(quoteCalls >= 3)
+  assert.equal((await request('alert-api/market-probe')).status, 401)
+  assert.deepEqual(await (await request('alert-api/market-probe', { headers: bearer })).json(),
+    { bulk: { status: 200, fresh: true }, single: { status: 200, fresh: true } })
+  assert.equal(deliveries, 2, 'probe should never send a notification')
   marketStatus = 451
   const upstreamError = await post('alert-api/market-test', {}, true)
   assert.equal(upstreamError.status, 502)

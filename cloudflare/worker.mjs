@@ -174,6 +174,18 @@ export class PriceAlerts extends DurableObject {
         const state = await this.load()
         return response(200, { available: true, alerts: decodeLevelAlerts(state.alerts), devices: state.devices.map(deviceInfo), marketError: state.marketError, marketIssue: state.marketIssue ?? null, lastQuote: state.lastQuote })
       }
+      if (path === api + 'market-probe' && method === 'GET') {
+        const probe = async single => {
+          try {
+            const sample = (await binanceLevelQuotes(single ? 'BTCUSDT' : undefined)).get('BTCUSDT')
+            return { status: 200, fresh: quoteIsFresh(sample, Date.now()) }
+          } catch (error) {
+            return { status: Number.isInteger(error?.marketStatus) ? error.marketStatus : null, fresh: false }
+          }
+        }
+        const [bulk, single] = await Promise.all([probe(false), probe(true)])
+        return response(200, { bulk, single })
+      }
       if (path === api + 'market-test' && method === 'POST') {
         await this.poll(true)
         const state = await this.load()

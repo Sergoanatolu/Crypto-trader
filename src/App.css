@@ -281,3 +281,5 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .level-alert-background { margin:10px 0; }
 .level-alert-background label { margin:6px 0; }
 .level-alert-background input { padding:5px; }
+
+.chart-push-level { padding: 4px 12px; color: #f8cc6b; font-size: 13px; }

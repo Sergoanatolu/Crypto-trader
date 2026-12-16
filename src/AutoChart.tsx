@@ -26,7 +26,7 @@ import { defaultTimeframes, decodeTimeframes } from './timeframes'
 const frames = defaultTimeframes
 const displayBoundary = (value: number, tick?: number) => formatPrice(tick && tick > 0 ? Math.round(value / tick) * tick : value)
 
-export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, onLevelAlert, hunter = false, geometry = analysisConfig, policy = hunterDefaults }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; onLevelAlert?: (target?: number) => void; hunter?: boolean; geometry?: AnalysisConfig; policy?: HunterPolicy }) {
+export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, tickSize, pushLevel, onLevelAlert, hunter = false, geometry = analysisConfig, policy = hunterDefaults }: { symbol: string; onPrice: (symbol: string, price: number) => void; initialFrame?: string; focusId?: string; focusSetup?: Setup; tickSize?: number; pushLevel?: number; onLevelAlert?: (target?: number) => void; hunter?: boolean; geometry?: AnalysisConfig; policy?: HunterPolicy }) {
   const container = useRef<HTMLDivElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null)
@@ -233,6 +233,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     })
     observer.observe(host)
     const candles = chart.addSeries(CandlestickSeries, { upColor: '#66c49b', downColor: '#dc7e79', borderVisible: false, wickUpColor: '#66c49b', wickDownColor: '#dc7e79' })
+    if (pushLevel !== undefined) candles.createPriceLine({ price: pushLevel, color: '#f8cc6b', lineWidth: 2, axisLabelVisible: true, title: 'Рівень пуша' })
     const handleLevelClick: Parameters<typeof chart.subscribeClick>[0] = (event) => {
       const point = event.point
       if (!visible.current || !point || point.x < 0 || point.y < 0 || point.x >= chart.paneSize().width || point.y >= chart.paneSize().height) return
@@ -386,7 +387,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
     }
     void load()
     return () => { stopped = true; observer.disconnect(); cancelAnimationFrame(nextResize); rebuildCurrent.current = () => {}; controller.abort(); clearTimeout(reconnect); socket?.close(); lines.current = []; chart.unsubscribeClick(handleLevelClick); chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange); chart.remove() }
-  }, [symbol, frame, day, retry, onPrice, hunter, historyHours])
+  }, [symbol, frame, day, retry, onPrice, hunter, historyHours, pushLevel])
 
   const identity = `${symbol}-${frame}-${day}-${retry}`
   const boundaryItems = insights?.identity === identity ? insights.items : []
@@ -424,6 +425,7 @@ export function AutoChart({ symbol, onPrice, initialFrame, focusId, focusSetup, 
       {timeframeStorageError && <p role="status">Не вдалося зберегти вибір у браузері.</p>}
       <div className="timeframe-actions"><button type="button" onClick={() => setVisibleFrames(defaultTimeframes)}>Відновити всі</button><button type="button" onClick={() => { setEditingFrames(false); timeframeButton.current?.focus() }}>Готово</button></div>
     </div>}
+    {pushLevel !== undefined && <div className="chart-push-level">{'Рівень зі сповіщення:'} <strong>{formatPrice(pushLevel)}</strong></div>}
     <div className="local-chart" ref={container} />
     {loading && <span className="chart-loading" role="status">Завантаження графіка…</span>}
     {hunter && <span className="hunter-rvol">Volume / RVOL {displayRVOL?.toFixed(2) ?? 'N/A'}</span>}

@@ -13,12 +13,12 @@ test('PC marks a level and an inactive phone page receives a background notifica
   const origin = 'http://127.0.0.1:17183'
   const ownerKey = randomBytes(32).toString('base64url')
   let price = 98
-  const messages: { title: string; tag: string }[] = []
+  const messages: { title: string; tag: string; symbol?: string; level?: number }[] = []
   const backend = createPushMonitor({
     file: join(folder, 'state.json'), dist: resolve('dist'), origins: [origin], ownerKey,
     vapid: { ...webpush.generateVAPIDKeys(), subject: 'mailto:test@example.org' },
-    getQuotes: async () => new Map([['BTCUSDT', { price, at: Date.now() }]]),
-    send: async (_device: unknown, payload: { title: string; tag: string }) => { messages.push(payload) },
+    getQuotes: async () => new Map([['ETHUSDT', { price, at: Date.now() }]]),
+    send: async (_device: unknown, payload: { title: string; tag: string; symbol?: string; level?: number }) => { messages.push(payload) },
   })
   await new Promise<void>((resolve, reject) => {
     backend.server.once('error', reject)
@@ -31,8 +31,8 @@ test('PC marks a level and an inactive phone page receives a background notifica
     for (const context of [pcContext, phoneContext]) {
       await context.route('https://fapi.binance.com/**', route => {
         const url = route.request().url()
-        if (url.includes('exchangeInfo')) return route.fulfill({ json: { symbols: [{ symbol: 'BTCUSDT', baseAsset: 'BTC', quoteAsset: 'USDT', contractType: 'PERPETUAL', status: 'TRADING' }] } })
-        if (url.includes('ticker/24hr')) return route.fulfill({ json: [{ symbol: 'BTCUSDT', lastPrice: '98', priceChangePercent: '1', quoteVolume: '100000000' }] })
+        if (url.includes('exchangeInfo')) return route.fulfill({ json: { symbols: [{ symbol: 'ETHUSDT', baseAsset: 'ETH', quoteAsset: 'USDT', contractType: 'PERPETUAL', status: 'TRADING' }] } })
+        if (url.includes('ticker/24hr')) return route.fulfill({ json: [{ symbol: 'ETHUSDT', lastPrice: '98', priceChangePercent: '1', quoteVolume: '100000000' }] })
         return route.fulfill({ json: [] })
       })
       await context.routeWebSocket(/fstream\.binance\.com/, () => {})
@@ -50,7 +50,7 @@ test('PC marks a level and an inactive phone page receives a background notifica
     })
     await cdp.send('ServiceWorker.enable')
     for (const page of [pc, phone]) {
-      await page.goto(origin + '/Crypto-trader/')
+      await page.goto(origin + '/Crypto-trader/?market=ETHUSDT')
       await page.getByRole('button', { name: 'Сповіщення про рівень', exact: true }).click()
       await page.getByText('Фонові сповіщення ПК → телефон', { exact: true }).click()
     }
@@ -65,19 +65,28 @@ test('PC marks a level and an inactive phone page receives a background notifica
     await expect.poll(() => registrationId).toBeTruthy()
     await pc.getByLabel('Ціна рівня').fill('100')
     await pc.getByRole('button', { name: 'Стежити у фоні' }).click()
-    await expect(pc.getByRole('list', { name: 'Фонові сповіщення' })).toContainText('BTCUSDT')
+    await expect(pc.getByRole('list', { name: 'Фонові сповіщення' })).toContainText('ETHUSDT')
     await pc.close()
     await phone.goto('about:blank')
     await new Promise(resolve => setTimeout(resolve, 30))
     price = 99.8
     await backend.tick()
     const payload = messages.find(item => item.tag !== 'level-test')
-    expect(payload?.title).toContain('BTCUSDT')
+    expect(payload?.title).toContain('ETHUSDT')
+    expect(payload).toMatchObject({ symbol: 'ETHUSDT', level: 100 })
     // Simulate browser push transport; no external FCM message is sent in tests.
     await cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId: registrationId!, data: JSON.stringify(payload) })
     await phone.goto(origin + '/Crypto-trader/')
     await expect.poll(() => phone.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => n.title)))
-      .toContain('BTCUSDT наближається до рівня')
+      .toContain('ETHUSDT наближається до рівня')
+    const notice = await phone.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())
+      .find(n => n.tag !== 'level-test')?.data as { symbol: string; level: number } | undefined)
+    expect(notice).toEqual({ symbol: 'ETHUSDT', level: 100 })
+    await phone.goto(origin + '/Crypto-trader/?market=ETHUSDT&level=100')
+    await expect(phone.locator('.chart-header strong')).toHaveText('ETHUSDT')
+    await expect(phone.locator('.chart-push-level')).toContainText('100')
+    const manifest = await phone.request.get(origin + '/Crypto-trader/manifest.webmanifest')
+    expect((await manifest.json()).display).toBe('standalone')
   } finally {
     await pcContext?.close()
     await phoneContext?.close()

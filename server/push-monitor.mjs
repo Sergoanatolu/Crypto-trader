@@ -74,7 +74,7 @@ export function createPushMonitor({ file, origins, ownerKey, vapid, getQuotes = 
             if (next !== row && next.status === 'fired') for (const device of data.devices) queue(device, {
               title: row.symbol + ' наближається до рівня',
               body: 'Ціна ' + format(next.result.price) + ' · рівень ' + format(row.target),
-              symbol: row.symbol, tag: 'level-' + row.id,
+              symbol: row.symbol, level: row.target, tag: 'level-' + row.id,
             })
             return next
           })
@@ -100,7 +100,7 @@ export function createPushMonitor({ file, origins, ownerKey, vapid, getQuotes = 
     } finally { ticking = false }
   }
   const root = dist ? resolve(dist) : null
-  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' }
+  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' }
   const server = createServer(async (req, res) => {
     const method = req.method
     let path

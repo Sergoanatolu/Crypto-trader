@@ -17,11 +17,17 @@ function App() {
     const market = new URLSearchParams(window.location.search).get('market')
     return market && /^[A-Z0-9]{2,24}USDT$/.test(market) ? market : 'BTCUSDT'
   })
+  const [pushTarget, setPushTarget] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    const market = params.get('market'), level = Number(params.get('level'))
+    return market && /^[A-Z0-9]{2,24}USDT$/.test(market) && Number.isFinite(level) && level > 0
+      ? { market, level } : undefined
+  })
   const [levelAlert, setLevelAlert] = useState<LevelAlertDraft>()
   const [chartSetup, setChartSetup] = useState<ScanRow | null>(null)
   const [marketError, setMarketError] = useState('')
   const [connection, setConnection] = useState('Підключення')
-  const handleSetup = useCallback((row: ScanRow) => { setSelected(row.symbol); setChartSetup(row) }, [])
+  const handleSetup = useCallback((row: ScanRow) => { setSelected(row.symbol); setChartSetup(row); setPushTarget(undefined) }, [])
   const handleMarket = useCallback((symbol: string) => { setSelected(symbol); setChartSetup(null) }, [])
 
   useEffect(() => {
@@ -94,7 +100,7 @@ function App() {
       onSelect={handleSetup} selectedSymbol={selected} onSelectMarket={handleMarket} assistant={assistant}>
       {(geometry, policy) => <AutoChart key={`${selected}:${chartSetup?.frame ?? 'manual'}`} geometry={geometry} policy={policy}
         symbol={selected} initialFrame={chartSetup?.frame ?? '5m'} onPrice={ignoreChartPrice} tickSize={scanMarkets.find((item) => item.symbol === selected)?.tickSize}
-        focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} onLevelAlert={(target) => setLevelAlert({ symbol: selected, target })} hunter />}
+        pushLevel={pushTarget?.market === selected ? pushTarget.level : undefined} focusId={chartSetup?.id} focusSetup={chartSetup ?? undefined} onLevelAlert={(target) => setLevelAlert({ symbol: selected, target })} hunter />}
     </BreakoutScanner>}
     </LearningWorkspace>
     <LevelAlertPanel draft={levelAlert} close={() => setLevelAlert(undefined)} markets={marketData} />
