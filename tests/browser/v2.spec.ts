@@ -52,6 +52,7 @@ test('structure coverage survives scanner restart and the chart can switch perio
   const toggle = page.locator('.hunter-bar > button').first()
   await toggle.click()
   await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
+  await page.getByText('Додаткові налаштування', { exact: true }).click()
   await page.getByText('Діагностика відбору пробоїв', { exact: true }).click()
   await expect(page.getByText(/Повна історія 2\/2/)).toBeVisible({ timeout: 20000 })
   expect(pages).toBeGreaterThan(4)

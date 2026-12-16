@@ -17,6 +17,7 @@ import { capturedFacts, type LiveFacts } from './market/facts'
 import { subscribeBookFacts } from './market/bookFeed'
 import { OrderFlowPanel, PanelFullscreen } from './OrderFlowPanel'
 import { MarketList } from './MarketList'
+import { ScannerSettings } from './ScannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
 import { upcomingBreakout } from './analysis/breakoutForecast'
@@ -150,7 +151,6 @@ const radarFactorLabels: Record<string, string> = {
 }
 const labels = {
   minHistoryBars: 'Історія між дотиками, свічок',
-  minVolume: 'Обсяг за 24 год, USDT', minTouches: 'Незалежні дотики',
   levelScore: 'Якість рівня', compression: 'Підтиснення для горизонтальних і похилих',
   rangeScore: 'Якість діапазону', readiness: 'Готовність', rvol: 'RVOL підтвердження', freeSpace: 'Вільний простір, %',
   falseBars: 'Вікно хибного пробою, свічок', activeBars: 'Супровід пробою, свічок',
@@ -486,7 +486,12 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       {running && <span>{windows.historyHours === 168 ? '7 днів' : `${windows.historyHours} год`} · {policy.minTouches}+ дот. · історія {progress?.historyCoverage?.complete ?? 0}/{markets.length}</span>}
       {marketError || error || storageError ? ` · ${marketError || error || 'Налаштування не збережено'}` : ''}
     </div>
-    {configuring && <div className="hunter-settings">
+    {configuring && <ScannerSettings hunter={draft} radar={radarDraft} onHunter={setDraft} onRadar={setRadarDraft} onSave={() => {
+      const next = decodeHunter(draft), radar = decodeRadar(radarDraft)
+      setPolicy(next); setDraft(next); setRadarPolicy(radar); setRadarDraft(radar)
+      const validated = decodeScannerSettings({ config: touchDraft }).config
+      setGeometry(validated); setTouchDraft(validated); setConfiguring(false)
+    }}>
       <fieldset className="activity-settings">
         <legend>Радар пробоїв · активні монети</legend>
         <label><input type="checkbox" checked={radarDraft.selection.enabled}
@@ -495,7 +500,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         {radarDraft.selection.enabled && <>
           <p>LONG шукаємо серед лідерів зростання. SHORT — під час падіння або після зростання в заданому діапазоні. Перевага парам від 200–300 млн USDT.</p>
           <div className="scanner-filter-grid">
-            {([['minTrades', 'Угод за 24 год, від'], ['leadersPct', 'Топ монет у зростанні, %'],
+            {([['leadersPct', 'Топ монет у зростанні, %'],
               ['growthMin', 'Зростання від, %'], ['growthMax', 'Зростання до, %'],
               ['cascadeAlt', 'Каскад альткоїнів до, %'], ['cascadeMajor', 'Каскад BTC та ETH до, %'],
               ['baseCloses', 'Закриттів 1m перед рівнем']] as const).map(([key, title]) =>
@@ -508,22 +513,24 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           </div>
         </>}
       </fieldset>
-      <div className="scanner-filter-grid">
-        {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => <label key={key}>{labels[key]}
-          <input type="number" min={key === 'minTouches' || key === 'minVolume' ? scannerHunterDefaults[key] : 0} step={key === 'minTouches' ? 1 : 'any'} value={draft[key]} onChange={(e) => {
-            const value = e.target.valueAsNumber
-            if (Number.isFinite(value)) setDraft((previous) => ({ ...previous, [key]: value }))
-          }} />
-        </label>)}
-      </div>
-      <div className="scanner-filter-grid">
-        {([
-          ['maxDistancePct', 'Відстань до пробою, %'], ['minLiquidity', 'Мінімум ліквідності з кожного боку, USDT'],
-          ['ttlMs', 'Термін актуальності ціни, мс'], ['tickBuffer', 'Буфер підтвердження, тіки'], ['lateATR', 'Запізнілий вхід, ATR'],
-        ] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min="0" step="any" value={radarDraft[key]}
-          onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, [key]: e.target.valueAsNumber }) }} /></label>)}
-      </div>
-      <details><summary>Обов’язкові фільтри Strict Breakout</summary>
+      <details><summary>Якість рівня й підтвердження пробою</summary>
+        <div className="scanner-filter-grid">
+          {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => <label key={key}>{labels[key]}
+            <input type="number" min="0" step="any" value={draft[key]} onChange={(e) => {
+              const value = e.target.valueAsNumber
+              if (Number.isFinite(value)) setDraft((previous) => ({ ...previous, [key]: value }))
+            }} />
+          </label>)}
+        </div>
+        <div className="scanner-filter-grid">
+          {([
+            ['minLiquidity', 'Мінімум ліквідності з кожного боку, USDT'],
+            ['ttlMs', 'Термін актуальності ціни, мс'], ['tickBuffer', 'Буфер підтвердження, тіки'], ['lateATR', 'Запізнілий вхід, ATR'],
+          ] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min="0" step="any" value={radarDraft[key]}
+            onChange={(e) => { if (Number.isFinite(e.target.valueAsNumber)) setRadarDraft({ ...radarDraft, [key]: e.target.valueAsNumber }) }} /></label>)}
+        </div>
+      </details>
+      <details><summary>Обов’язкові фільтри пробою</summary>
         <div className="scanner-filter-grid">
           {(Object.keys(strictLimits) as (keyof typeof strictLimits)[]).map((key) => <label key={key}>{limitLabels[key]}
             <input type="number" min={strictLimits[key].min} max={strictLimits[key].max} step="any" value={radarDraft.limits[key]}
@@ -627,14 +634,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
               <td>{item.matched}/{item.mature}</td><td>{item.censored}</td><td>{item.unknown}</td></tr>)}</tbody></table>
         </>}
       </details>
-      <button onClick={() => {
-        const next = decodeHunter(draft), radar = decodeRadar(radarDraft)
-        setPolicy(next); setDraft(next); setRadarPolicy(radar); setRadarDraft(radar)
-        const validated = decodeScannerSettings({ config: touchDraft }).config
-        setGeometry(validated); setTouchDraft(validated); setConfiguring(false)
-      }}>Зберегти профіль</button>
       <button onClick={() => { setDraft(scannerHunterDefaults); setRadarDraft(scannerRadarDefaults); setTouchDraft(analysisConfig) }}>Початкові значення</button>
-    </div>}
+    </ScannerSettings>}
     <div className={`hunter-grid${showList ? '' : ' no-scanner-list'}${showChart ? '' : ' no-chart'}`}>
       <aside className="hunter-list" ref={sidebar} hidden={!showList}>
         <div className="hunter-list-tabs" role="group" aria-label="Ліва панель">
