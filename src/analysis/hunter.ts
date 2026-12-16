@@ -3,8 +3,6 @@ import { clamp } from './math.ts'
 import { testedLevel, weeklyContacts } from './weeklyTests.ts'
 import type { Direction, Factor, ScanRow, Setup, Zone } from './types.ts'
 
-export const hunterModes = ['LEVELS', 'NEAR LEVEL', 'READY', 'BREAKOUT', 'RETEST'] as const
-export type HunterMode = typeof hunterModes[number]
 export type BoundaryType = 'horizontal' | 'trend' | 'range'
 export const boundaryNames: Record<BoundaryType, string> = {
   horizontal: 'Горизонтальний рівень', trend: 'Похила межа', range: 'Межа консолідації',

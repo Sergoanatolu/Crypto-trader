@@ -148,12 +148,13 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     minTouches: 2, readiness: 0, freeSpace: 0, minVolume: 0,
   })))
   await page.goto('./')
-  await page.getByRole('button', { name: /^Біля рівня/ }).click()
+  await expect.poll(() => page.workers().length).toBeGreaterThan(0)
   await page.workers()[0].evaluate((at) => {
     const origin = performance.now()
     Date.now = () => at + Math.floor(performance.now() - origin)
   }, crossAt * 1000)
-  await page.locator('.hunter-bar > button').first().click()
+  await page.getByRole('button', { name: 'Сканувати всі пари', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Пробої', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => base.length).toBeGreaterThan(0)
   const now = crossAt * 1000
   const policy = { ...hunterDefaults, distancePct: 2, minNearQuality: 20, levelScore: 0, compression: 0, rangeScore: 0, minTouches: 3, readiness: 0, freeSpace: 0, minVolume: 0 }
@@ -165,14 +166,13 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     && !priorImpulse(row, closed, 300) && !crossedInBars(row, closed, 300))!
   expect(model).toBeDefined()
   expect(model.level.touches).toBe(3)
-  await page.getByRole('button', { name: /^Рівні · 3\+/ }).click()
-  await expect(page.locator(`button[data-model-id="${model.id}"]`)).toContainText('3 дот.', { timeout: 18000 })
+  await expect(page.locator(`button[data-model-id="${model.id}"]`)).toHaveCount(0)
   await expect.poll(async () => {
     for (const worker of page.workers()) {
       if (await worker.evaluate(() => (globalThis as unknown as { __testSockets: { url: string }[] }).__testSockets.some((s) => s.url.includes('btcusdt@aggTrade')))) return true
     }
     return false
-  }).toBe(true)
+  }, { timeout: 18000 }).toBe(true)
   const scanner = page.workers()[0]
   const send = (price: number) => scanner.evaluate((price) => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: { data: string }) => void }[] }).__testSockets
@@ -184,16 +184,13 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
     return { now, price }
   }, price)
   expect(ticker).toBeDefined()
-  ticker!.send(JSON.stringify([{ s: 'BTCUSDT', c: String(model.price), E: await scanner.evaluate(() => Date.now()), P: '1', q: '100000000' }]))
-  await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
-  await page.getByRole('textbox', { name: 'Знайти ситуацію' }).fill('BTCUSDT')
-  await expect(page.locator('button.scanner-table-row[data-symbol="BTCUSDT"]')).toHaveCount(0)
+  const quote = async () => ticker!.send(JSON.stringify([{
+    s: 'BTCUSDT', c: String(model.price), E: await scanner.evaluate(() => Date.now()), P: '1', q: '100000000',
+  }]))
+  await quote()
   const id = episodeId(model)
-  await page.getByRole('button', { name: /^Біля рівня/ }).click()
-  // A valid 3-touch watch is not a qualified early warning.
-  await expect(page.locator(`button.scanner-table-row[data-episode="${id}"]`)).toContainText('3 дот.')
   const episode = page.locator(`button.scanner-table-row[data-episode="${id}"]`)
-  const recorded = () => page.evaluate((key) => new Promise<{ type: string; status: string; at: number }[]>((resolve, reject) => {
+  const recorded = () => page.evaluate((key) => new Promise<{ type: string; status: string; touches: number }[]>((resolve, reject) => {
     const open = indexedDB.open('breakout-terminal')
     open.onerror = () => reject(open.error)
     open.onsuccess = () => {
@@ -203,43 +200,44 @@ test('an unprepared crossing stays out of strict radar and preserves the trade c
       request.onsuccess = () => {
         db.close()
         resolve(request.result.filter((item) => item.row.radar?.episodeId === key)
-          .map((item) => ({ type: item.type, status: item.row.status, at: item.observedAt })))
+          .map((item) => ({ type: item.type, status: item.row.status, touches: item.row.level.touches })))
       }
     }
   }), id)
-  await expect.poll(async () => (await recorded()).map((event) => event.status)).toContain('APPROACHING')
+  await expect.poll(recorded).toContainEqual({ type: 'stage', status: 'APPROACHING', touches: 3 })
+  await expect(episode).toHaveCount(0)
   const trade = await send(crossingBars.at(-1)!.close)
-  await page.getByRole('button', { name: /^Пробої/ }).click()
-  await expect(episode).toBeVisible()
+  await expect(episode).toHaveAttribute('data-status', 'BREAKOUT')
+  await expect(episode).toContainText('3 дот.')
   const signalId = await episode.getAttribute('data-signal-id')
   expect(signalId).toMatch(/^signal:BTCUSDT:5m:/)
-  await expect(episode).toContainText(/Попередній|Запізно/)
+  await expect(episode).toContainText(/Попередній пробій|Пробій/)
   await episode.click()
   const canvas = page.locator('.technical-canvas')
   await expect(canvas).toHaveAttribute('data-mark-source', 'trade')
   await expect(canvas).toHaveAttribute('data-mark-price', String(trade.price))
   await expect(canvas).toHaveAttribute('data-mark-at', String(trade.now))
   await expect(canvas).toHaveAttribute('data-valid-touches', '3')
-  await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'stage' && ['BREAKOUT', 'LATE'].includes(entry.status))).toHaveLength(1)
+  await page.locator('.hunter-list').screenshot({ path: 'artifacts/breakout-list.png' })
+  await expect.poll(async () => (await recorded()).filter((entry) => entry.type === 'stage' && entry.status === 'BREAKOUT')).toHaveLength(1)
   const audit = await recorded()
   expect(audit.some((entry) => entry.type === 'display')).toBe(false)
   await expect(page.locator('.scanner-progress')).not.toContainText('600/600')
   await send(model.price)
-  await page.getByRole('button', { name: /^Радар пробоїв/ }).click()
+  await quote()
   await expect(episode).toHaveCount(0)
   await scanner.evaluate(() => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; close: () => void }[] }).__testSockets
     sockets.find((item) => item.url.includes('btcusdt@kline_5m'))!.close()
   })
-  await page.getByRole('button', { name: /^Пробої/ }).click()
   await expect(episode).toHaveCount(0)
   await page.reload()
-  await page.getByRole('button', { name: 'Ситуації', exact: true }).click()
+  await page.getByRole('button', { name: 'Пробої', exact: true }).click()
   await page.getByText('Історія сигналів', { exact: true }).click()
   await page.locator(`.radar-row-decision button[data-signal-id="${signalId}"]`).click()
   const entry = page.locator('.radar-row-decision').filter({ hasText: 'Історія сигналів' })
   await expect(entry.locator('[title]').filter({ hasText: 'BTCUSDT' })).toHaveAttribute('title', signalId!)
-  await expect(entry.getByRole('list', { name: 'Зміни сигналу' })).toContainText(/Перетин межі|Запізно/)
+  await expect(entry.getByRole('list', { name: 'Зміни сигналу' })).toContainText(/Перетин межі|Пробій|Попередній пробій/)
   const archived = await page.evaluate((snapshotId) => new Promise<boolean>((resolve, reject) => {
     const open = indexedDB.open('breakout-terminal')
     open.onerror = () => reject(open.error)

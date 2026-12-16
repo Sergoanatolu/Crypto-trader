@@ -1,16 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { beforeBoundaryCenter, breakoutCurrent, breakoutEventAt, dataCurrent, decodeHunter, distanceToBoundary, edgeAt, scannerHunterDefaults, scannerLevel, hunterModes, hunterPolicyKey, isPreBreakout, qualifies } from './analysis/hunter'
+import { breakoutEventAt, dataCurrent, decodeHunter, edgeAt, scannerHunterDefaults, hunterPolicyKey, isPreBreakout } from './analysis/hunter'
 import { analysisConfig, frameSeconds, scanFrames, touchRanges } from './analysis/config'
 import { appendRecords, readActiveLocks, readRecords, readSignalLock, saveSignalLocks, type RadarRecord, type SignalEvent, type SignalSnapshot } from './analysis/journal'
 import type { Invalidation, SignalLock } from './analysis/signalStability'
-import { boundaryDistance, decodeRadar, isWarning, scannerRadarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
+import { decodeRadar, isWarning, scannerRadarDefaults, strictLimits, type RadarObservation } from './analysis/preBreakout'
 import { summarizeRadar } from './analysis/radarJournal'
 import { requiredFilters, type RadarReason, type summarizeDecisions } from './analysis/radarDiagnostics'
-import { activityOf, marketRejections, selectionPriority } from './analysis/breakoutSelection'
+import { activityOf, marketRejections } from './analysis/breakoutSelection'
+import { collectBreakouts } from './analysis/breakoutList'
 import { structureWindows, type StructureWindows } from './analysis/weeklyStructure'
 import type { HistoryCoverage } from './analysis/weeklyHistory'
 import type { SignalOutcome } from './analysis/outcomes'
-import { topSetups } from './analysis/runtime'
 import { decodeScannerSettings } from './analysis/scannerSettings'
 import type { Direction, ScanMarket, ScanRow, Status } from './analysis/types'
 import { capturedFacts, type LiveFacts } from './market/facts'
@@ -20,10 +20,6 @@ import { MarketList } from './MarketList'
 import { ScannerSettings } from './ScannerSettings'
 import { useSavedState } from './useSavedState'
 import { formatPrice } from './prices'
-import { upcomingBreakout } from './analysis/breakoutForecast'
-
-const scannerModes = ['FORECAST', ...hunterModes] as const
-type ScannerView = typeof scannerModes[number]
 
 type Progress = {
   type: 'progress'; completed: number; total: number; failed: number; coveredPairs: number; totalPairs: number
@@ -40,7 +36,7 @@ type Result = {
   records: { snapshots: SignalSnapshot[]; events: SignalEvent[] }; outcomes: SignalOutcome[]; radar?: RadarRecord[]; issues?: string[]; stability?: SignalLock[]
 }
 type WorkerMessage = Progress | Result | { type: 'error'; message: string } | { type: 'cooldown'; until: number }
-const alertStages: Status[] = ['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED', 'RETEST', 'FALSE_BREAKOUT']
+const alertStages: Status[] = ['PRE_BREAKOUT', 'IMMINENT', 'BREAKOUT', 'CONFIRMED']
 const alertDefaults = { stages: alertStages.slice(0, 2), direction: 'ALL' as 'ALL' | Direction, minimum: 0, sound: false, imminentSound: false, enabled: false }
 function decodeAlerts(value: unknown) {
   const saved = value && typeof value === 'object' ? value as Partial<typeof alertDefaults> : {}
@@ -49,24 +45,16 @@ function decodeAlerts(value: unknown) {
     minimum: typeof saved.minimum === 'number' && Number.isFinite(saved.minimum) ? Math.min(100, Math.max(0, saved.minimum)) : 0,
     sound: saved.sound === true, imminentSound: saved.imminentSound === true, enabled: saved.enabled === true }
 }
-const stageScore = (row: ScanRow) => row.status === 'BREAKOUT' || row.status === 'CONFIRMED' || row.status === 'RETEST'
+const stageScore = (row: ScanRow) => row.status === 'BREAKOUT' || row.status === 'CONFIRMED'
   ? row.confirmationScore : isWarning(row.status) ? row.radar?.score : undefined
 function signalAge(at: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - at) / 1000))
   return seconds < 60 ? `${seconds} с` : seconds < 3600 ? `${Math.floor(seconds / 60)} хв` : `${Math.floor(seconds / 3600)} год`
 }
-const modeLabels: Record<ScannerView, string> = {
-  FORECAST: 'Майбутні пробої',
-  LEVELS: 'Рівні',
-  'NEAR LEVEL': 'Біля рівня',
-  READY: 'Радар пробоїв',
-  BREAKOUT: 'Пробої',
-  RETEST: 'Ретести',
-}
 const funnelLabels = { level: 'Валідність рівня', near: 'Наближення', compression: 'Підтиснення', radar: 'Рішення раннього радара' }
 const statusLabels: Partial<Record<Status, string>> = {
-  WATCHING: 'Спостереження', APPROACHING: 'Наближення', PRE_BREAKOUT: 'Підготовка', IMMINENT: 'Впритул до межі',
-  LATE: 'Запізно', BREAKOUT: 'Перетин межі', CONFIRMED: 'Підтверджений пробій', RETEST: 'Ретест', FALSE_BREAKOUT: 'Хибний пробій',
+  WATCHING: 'Спостереження', APPROACHING: 'Наближення', PRE_BREAKOUT: 'Підготовка', IMMINENT: 'Впритул до рівня',
+  LATE: 'Запізно', BREAKOUT: 'Пробій', CONFIRMED: 'Підтверджений пробій', RETEST: 'Ретест', FALSE_BREAKOUT: 'Хибний пробій',
   INVALIDATED: 'Втратила актуальність',
 }
 const invalidations: Record<Invalidation, string> = {
@@ -172,7 +160,6 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [touchDraft, setTouchDraft] = useState(geometry)
   const [watch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
-  const [mode, setMode] = useState<ScannerView>('FORECAST')
   const [listMode, setListMode] = useState<'markets' | 'signals'>('markets')
   const [direction, setDirection] = useSavedState<'ALL' | Direction>('breakout-hunter-direction-v5', 'ALL', (value) => value === 'LONG' || value === 'SHORT' ? value : 'ALL')
   const [query, setQuery] = useState('')
@@ -334,63 +321,13 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   }, [running, symbols, configKey, windows])
 
   const marketMap = useMemo(() => new Map(markets.map((market) => [market.symbol, market])), [markets])
-  const { groups, duplicates, forecasts } = useMemo(() => {
-    const result: Record<ScannerView, ScanRow[]> = { FORECAST: [], LEVELS: [], 'NEAR LEVEL': [], READY: [], BREAKOUT: [], RETEST: [] }
-    const forecasts = new Map<string, NonNullable<ReturnType<typeof upcomingBreakout>>>()
-    for (const rows of Object.values(entries)) for (const item of rows) {
-      if (direction !== 'ALL' && direction !== item.direction) continue
-      if (query && !item.symbol.includes(query.trim().toUpperCase())) continue
-      const market = marketMap.get(item.symbol)
-      const browserPrice = market?.exchangeAt && market.exchangeAt > (item.radar?.exchangeEventAt ?? item.updatedAt * 1000)
-        && now - market.exchangeAt <= radarPolicy.ttlMs ? market.price : undefined
-      if (running && item.levelScore >= policy.minNearQuality && item.level.touches >= policy.minTouches) {
-        const estimate = upcomingBreakout(item, now, browserPrice)
-        if (estimate) { forecasts.set(item.id, estimate); result.FORECAST.push(item) }
-      }
-      if (running && item.boundaryType === 'horizontal') {
-        const candidate = browserPrice ? { ...item, livePrice: browserPrice,
-          level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
-        if (scannerLevel(candidate, policy, geometry, now)) result.LEVELS.push(candidate)
-      }
-      if (isPreBreakout(item) && item.radar) {
-        if (now - item.radar.exchangeEventAt > radarPolicy.ttlMs) continue
-        if (browserPrice) {
-          const distance = boundaryDistance(item, browserPrice, market!.exchangeAt!)
-          if (!beforeBoundaryCenter(item, browserPrice, market!.exchangeAt! / 1000)
-            || distance.distanceATR > radarPolicy.limits.nearATR || distance.distanceATR - item.radar.distanceATR > radarPolicy.limits.retreatATR) continue
-        }
-      }
-      const row = !item.radar && browserPrice ? { ...item, livePrice: browserPrice,
-        level: { ...item.level, ...distanceToBoundary(item, browserPrice, now / 1000) } } : item
-      const classified = qualifies(row, policy, now)
-      if (!running && (classified === 'READY' || classified === 'NEAR LEVEL')) continue
-      if (classified === 'READY' && radarPolicy.selection.enabled && (!row.radar?.selection || !market
-        || marketRejections({ ...activityOf(market), direction: row.direction }, now, policy.minVolume, radarPolicy.selection).length)) continue
-      if (classified) result[classified].push(row)
-    }
-    const duplicates: Partial<Record<(typeof hunterModes)[number], number>> = {}
-    for (const stage of hunterModes) {
-      const candidates = result[stage].length
-      result[stage] = topSetups(result[stage], true, true, true)
-      duplicates[stage] = candidates - result[stage].length
-    }
-    const rank = (row: ScanRow) => {
-      const stored = row.signalId && aiRanks.get(row.signalId)
-      return stored && now - stored.at < 30000 ? stored.probability : 0
-    }
-    result.LEVELS.sort((a, b) => a.level.distancePct - b.level.distancePct || b.levelScore - a.levelScore)
-    result.READY.sort((a, b) => Number(b.boundaryType === 'horizontal') - Number(a.boundaryType === 'horizontal')
-      || selectionPriority(b) - selectionPriority(a) || rank(b) - rank(a))
-    result.FORECAST.sort((a, b) => forecasts.get(a.id)!.minutes - forecasts.get(b.id)!.minutes || b.levelScore - a.levelScore)
-    const seen = new Set<string>()
-    result.FORECAST = result.FORECAST.filter(row => {
-      const key = row.symbol + ':' + row.direction
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    return { groups: result, duplicates, forecasts }
-  }, [entries, marketMap, now, policy, radarPolicy, geometry, direction, query, running, aiRanks])
+  const { rows: breakouts, early, duplicates } = useMemo(() => running
+    ? collectBreakouts(entries, marketMap, policy, radarPolicy, now, aiRanks)
+    : { rows: [], early: 0, duplicates: 0 }, [running, entries, marketMap, policy, radarPolicy, now, aiRanks])
+  const rows = useMemo(() => {
+    const search = query.trim().toUpperCase()
+    return breakouts.filter((row) => (direction === 'ALL' || direction === row.direction) && row.symbol.includes(search))
+  }, [breakouts, direction, query])
   const activity = useMemo(() => {
     const counts = { LONG: 0, SHORT: 0 }
     if (radarPolicy.selection.enabled) for (const market of markets) {
@@ -401,19 +338,17 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     }
     return counts
   }, [markets, now, policy.minVolume, radarPolicy.selection])
-  const rows = groups[mode]
-  const noticeVisible = notice && (isWarning(notice.status) ? running && entries[`${notice.symbol}:${notice.frame}`]?.some((row) =>
-    row.id === notice.id && isWarning(row.status) && row.radar && now <= row.radar.validUntil)
-    : notice.status === 'FALSE_BREAKOUT' ? now - (notice.observedAt ?? 0) < 60000 : breakoutCurrent(notice, now))
+  const noticeVisible = notice && breakouts.some((row) => row.id === notice.id && row.status === notice.status
+    && row.signalId === notice.signalId)
   const updatedSelection = selected && entries[`${selected.symbol}:${selected.frame}`]?.find((row) => selected.signalId ? row.signalId === selected.signalId : row.id === selected.id)
-  const focused = mode === 'READY' ? groups.READY.find((row) => row.id === selected?.id) : updatedSelection
+  const focused = selected && rows.find((row) => selected.signalId ? row.signalId === selected.signalId : row.id === selected.id)
   const measurements = focused?.radar ? decisionMeasurements(focused.radar) : {}
   useEffect(() => {
     if (listMode !== 'signals' || !selected) return
     if (updatedSelection && updatedSelection !== selected) {
       onSelect(updatedSelection)
-    } else if (mode === 'READY' && !focused && !selected.signalId) onSelectMarket(selected.symbol)
-  }, [focused, updatedSelection, selected, onSelect, onSelectMarket, listMode, mode])
+    } else if (!focused && !selected.signalId) onSelectMarket(selected.symbol)
+  }, [focused, updatedSelection, selected, onSelect, onSelectMarket, listMode])
   useEffect(() => {
     if (!historyOpen) return
     let cancelled = false
@@ -426,8 +361,9 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   }, [historyOpen, historyPage, selected?.signalId])
   const rowHeight = 70, start = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(scroll / rowHeight) - 3))
   useLayoutEffect(() => {
-    if (listMode !== 'signals' || mode !== 'READY' || !list.current) return
-    const current = new Map(rows.slice(start, start + 32).flatMap((row) => row.radar ? [[row.radar.episodeId, row] as const] : []))
+    if (listMode !== 'signals' || !showList || !early || !list.current) return
+    const current = new Map(rows.slice(start, start + 32).flatMap((row) =>
+      isWarning(row.status) && row.radar ? [[row.radar.episodeId, row] as const] : []))
     const observer = new IntersectionObserver((entries) => {
       if (document.visibilityState !== 'visible') return
       const seen: RadarRecord[] = []
@@ -444,7 +380,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     }, { root: list.current })
     list.current.querySelectorAll('[data-episode]').forEach((node) => observer.observe(node))
     return () => observer.disconnect()
-  }, [listMode, mode, rows, start])
+  }, [listMode, showList, early, rows, start])
   useEffect(() => {
     if (!noticeVisible || !notice?.radar || document.visibilityState !== 'visible') return
     const id = `${notice.radar.episodeId}:${notice.radar.stage}:toast`
@@ -458,13 +394,13 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
 
   return <section className="hunter-workspace" aria-label="Сканер пробоїв">
     <header className="hunter-bar">
-      <div className="hunter-modes" role="group" aria-label="Стадія">
-        {scannerModes.map((item) => <button key={item} data-scanner-mode={item} aria-pressed={mode === item} onClick={() => { setMode(item); setListMode('signals'); setScroll(0) }}>{item === 'LEVELS' ? `Рівні · ${policy.minTouches}+ дот.` : modeLabels[item]} <b>{groups[item].length}</b></button>)}
-      </div>
-      <label>Напрямок <select value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
+      <label>Напрямок <select value={direction} onChange={(e) => { setDirection(e.target.value as typeof direction); setScroll(0) }}>
         <option value="ALL">Усі</option><option>LONG</option><option>SHORT</option>
       </select></label>
-      <button disabled={!markets.length} onClick={() => { if (!running) setListMode('signals'); setRunning(!running) }}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button>
+      <button disabled={!markets.length} onClick={() => {
+        if (!running) { setListMode('signals'); setShowList(true); setScroll(0) }
+        setRunning(!running)
+      }}>{running ? 'Зупинити' : 'Сканувати всі пари'}</button>
       <button aria-expanded={configuring} onClick={() => setConfiguring((value) => !value)}>Налаштування</button>
       <button aria-pressed={showList} onClick={() => setShowList(!showList)}>Список</button>
       <button aria-pressed={showChart} onClick={() => setShowChart(!showChart)}>Графік</button>
@@ -473,8 +409,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     </header>
     <div className="scanner-progress" role="status" data-processing-lag={progress?.processingLagMs}
       data-radar-filters={progress?.radarDiagnostics && JSON.stringify(progress.radarDiagnostics)}
-      data-qualified-near={groups['NEAR LEVEL'].length} data-qualified-early={groups.READY.length}
-      data-duplicates={(duplicates['NEAR LEVEL'] ?? 0) + (duplicates.READY ?? 0)}
+      data-qualified-early={early} data-breakouts={breakouts.length - early} data-duplicates={duplicates}
       data-lag-p50={progress?.lagP50} data-lag-p95={progress?.lagP95} data-queue={progress?.queue}
       data-closed-updates={progress?.closedUpdates} data-context-ready={progress?.contextReady}
       data-watch-count={progress?.watchCount} data-hot-count={progress?.hotCount}
@@ -583,7 +518,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
             <dt>Відхилені рівні</dt><dd>{progress.radarDiagnostics.funnel.rejected}</dd>
             <dt>Наближення до рівня</dt><dd>{progress.radarDiagnostics.funnel.near}</dd>
             <dt>З підтвердженим підтисненням</dt><dd>{progress.radarDiagnostics.funnel.compression}</dd>
-            <dt>Дублікати в поточних списках</dt><dd>{(duplicates['NEAR LEVEL'] ?? 0) + (duplicates.READY ?? 0)}</dd>
+            <dt>Дублікати в списку пробоїв</dt><dd>{duplicates}</dd>
             <dt>Інвалідовані ситуації</dt><dd>{progress.radarDiagnostics.funnel.invalidated}</dd>
             <dt>Ранні сигнали до групування</dt><dd>{progress.radarDiagnostics.funnel.early}</dd>
           </dl>
@@ -640,15 +575,16 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
       <aside className="hunter-list" ref={sidebar} hidden={!showList}>
         <div className="hunter-list-tabs" role="group" aria-label="Ліва панель">
           <button aria-pressed={listMode === 'markets'} onClick={() => setListMode('markets')}>Пари</button>
-          <button aria-pressed={listMode === 'signals'} onClick={() => setListMode('signals')}>Ситуації</button>
+          <button aria-pressed={listMode === 'signals'} onClick={() => { setListMode('signals'); setScroll(0) }}>
+            Пробої{running && <b aria-hidden="true">{rows.length}</b>}
+          </button>
           <PanelFullscreen target={sidebar} title="Список на весь екран" />
         </div>
         <div className="hunter-panel-list" hidden={listMode !== 'markets'}>
           <MarketList markets={markets} selected={selectedSymbol} onSelect={(symbol) => { setSelected(null); onSelectMarket(symbol) }} />
         </div>
         {listMode === 'signals' && <>
-        <div className="radar-row-decision">Монети {new Set(rows.map((row) => row.symbol)).size} · формації {rows.length}</div>
-        {mode === 'FORECAST' && <p className="radar-row-decision">10 хв – 3 год. Експериментальна оцінка за поточним рухом, не гарантія пробою.</p>}
+        {rows.length > 0 && <div className="radar-row-decision">Монети {new Set(rows.map((row) => row.symbol)).size} · формації {rows.length}</div>}
         <details className="radar-row-decision" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
           <summary>Історія сигналів</summary>
           {!historySignal && <>
@@ -671,7 +607,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           </>}
         </details>
         <input aria-label="Знайти ситуацію" value={query} placeholder="Пошук за символом" onChange={(e) => { setQuery(e.target.value); setScroll(0) }} />
-        {focused && (mode === 'LEVELS' || mode === 'READY' || mode === 'NEAR LEVEL') && <details className="radar-row-decision">
+        {focused && isWarning(focused.status) && <details className="radar-row-decision">
           <summary>Рішення · {focused.symbol}</summary>
           {focused.level.touchHistory && <p>Підтверджені незалежні дотики {focused.level.touchHistory.valid.length} · атаки {focused.level.touchHistory.attacks.length}
             {focused.level.touchHistory.pending && ' · тест триває'}</p>}
@@ -698,29 +634,22 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
           </> : <p>Чекаємо живу оцінку підготовки.</p>}
         </details>}
         <div className="scanner-table-scroll" ref={list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
-          {!rows.length && mode === 'FORECAST' && <p className="scanner-empty">{running ? 'Поки немає рівнів, які ціна може перетнути за 10 хв – 3 год.' : 'Запусти сканер, щоб знайти потенційні пробої.'}</p>}
-          {!rows.length && mode !== 'FORECAST' && <p className="scanner-empty">{running && mode === 'READY' && radarPolicy.selection.enabled
-            && !activity.LONG && !activity.SHORT ? 'Жодна пара не пройшла добовий відбір. Перевірені рівні доступні у вкладці «Рівні».'
-            : running ? 'У цій стадії немає ситуацій за поточними порогами.' : 'Запустіть сканування ф’ючерсів.'}</p>}
+          {!rows.length && <p className="scanner-empty">{!running ? 'Запусти сканування, щоб знайти пробої.'
+            : breakouts.length ? 'За цими фільтрами пробоїв немає.' : 'Поки немає підготовки до пробою чи свіжих пробоїв.'}</p>}
           <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
             {rows.slice(start, start + 32).map((row, i) => <button key={`${row.id}:${row.confirmed}`} className="scanner-table-row"
-              title={`${row.formation} · ${formatPrice(row.level.price)}${isPreBreakout(row) ? ` · ${rowReasons(row)}` : ''}`}
+              title={`${row.formation} · ${formatPrice(row.level.price)}${stageScore(row) == null ? '' : ` · ${stageScore(row)!.toFixed(1)}/100`}${isPreBreakout(row) ? ` · ${rowReasons(row)}` : ''}`}
               aria-pressed={row.signalId ? selected?.signalId === row.signalId : selected?.id === row.id} data-symbol={row.symbol} data-direction={row.direction} data-signal-id={row.signalId}
-              data-boundary-type={row.boundaryType} data-model-id={row.id}
+              data-boundary-type={row.boundaryType} data-model-id={row.id} data-status={row.status}
               data-edge={row.radar?.edge ?? edgeAt(row.level, row.direction, now / 1000)} data-zone-width={row.level.high - row.level.low} data-episode={row.radar?.episodeId}
               style={{ position: 'absolute', top: (start + i) * rowHeight, height: rowHeight }}
               onClick={() => { setSelected(row); onSelect(row) }}>
               <strong>{row.symbol} <span className={row.direction === 'LONG' ? 'positive' : 'negative'}>{row.direction}</span></strong>
-              {mode === 'FORECAST' ? <>
-                <span>Орієнтир: {forecasts.get(row.id)!.from}–{forecasts.get(row.id)!.to} хв</span>
-                <small>Рівень {formatPrice(forecasts.get(row.id)!.edge)} · {forecasts.get(row.id)!.distancePct.toFixed(2)}% до межі · {row.level.touches} дот.</small>
-              </> : mode === 'LEVELS' ? <>
-                <span>{row.direction === 'LONG' ? 'Опір' : 'Підтримка'} · {formatPrice(row.level.price)} · {row.level.frame}</span>
-                <small>{row.level.touches} дот. · {row.level.distancePct.toFixed(2)}% до межі{row.level.touchHistory?.pending && ' · тест триває'}</small>
-              </> : <><span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {row.level.distancePct.toFixed(2)}% · {stageScore(row) == null ? formatPrice(row.level.price) : `${stageScore(row)!.toFixed(1)}/100`}</span>
-              <small>{row.level.touches} дот. · {row.status === 'LATE' || row.confirmed ? statusLabels[row.status] ?? row.status : 'Попередній'} · {signalAge(row.signalId && row.firstDetectedAt !== undefined ? row.firstDetectedAt * 1000 : isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row) ?? row.signalTime * 1000, now)}
-                {isWarning(row.status) && row.radar?.orderFlow?.supports && ' · Потік підтримує підхід'}
-              </small></>}
+              <span>{[...new Set([row.frame, ...(row.relatedFrames ?? [])])].join(' / ')} · {formatPrice(row.level.price)} · {row.level.touches} дот.</span>
+              <small><b>{row.status === 'BREAKOUT' && !row.confirmed ? 'Попередній пробій' : statusLabels[row.status]}</b>
+                {isWarning(row.status) && ` · ${row.level.distancePct.toFixed(2)}%`}
+                {' · '}{signalAge(isWarning(row.status) ? row.radar!.warningAt ?? row.radar!.firstAt : breakoutEventAt(row)!, now)}
+              </small>
             </button>)}
           </div>
         </div>
@@ -733,7 +662,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         enabled={showFlow || (running && radarPolicy.minLiquidity > 0)} visible={showFlow} onHide={() => setShowFlow(false)} />
       </aside>
     </div>
-    {mode !== 'FORECAST' && noticeVisible && notice && <div className="scanner-notices hunter-notice" role="status">
+    {noticeVisible && notice && <div className="scanner-notices hunter-notice" role="status">
       {notice.symbol} · {notice.frame} · {notice.direction} · {statusLabels[notice.status] ?? notice.status} · {formatPrice(notice.level.price)}
       {' · '}{new Date((notice.eventAt ?? notice.updatedAt) * 1000).toLocaleTimeString('uk-UA')} · {notice.formation}
       <button onClick={() => setNotice(null)}>Закрити</button>

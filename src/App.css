@@ -162,8 +162,7 @@ footer { height:41px; border-top:1px solid var(--line); padding:0 28px; display:
 .hunter-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-bottom:1px solid #344139; }
 .hunter-bar,.hunter-workspace .scanner-progress { line-height:1.4; }
 .hunter-bar select { min-height:calc(1.4em + 14px); }
-.hunter-modes { display:flex; flex-wrap:wrap; gap:5px; }
-.hunter-modes b { border-left:1px solid #425047; margin-left:3px; padding-left:6px; font-variant-numeric:tabular-nums; }
+.hunter-list-tabs b { border-left:1px solid #425047; margin-left:6px; padding-left:6px; font-variant-numeric:tabular-nums; }
 .hunter-workspace .scanner-progress .activity-count { color:#b5c6ba; }
 .activity-settings p { color:#b5c6ba; line-height:1.5; }
 .hunter-workspace button,.hunter-workspace select,.hunter-workspace input:not([type=checkbox]) { color:inherit; background:#1c2720; border:1px solid #3d4a40; border-radius:4px; padding:6px 8px; font:inherit; }

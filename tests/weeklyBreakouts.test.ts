@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { analysisConfig as cfg } from '../src/analysis/config.ts'
 import { analyzeMarket } from '../src/analysis/engine.ts'
+import { collectBreakouts } from '../src/analysis/breakoutList.ts'
 import { hunterDefaults, qualifies, scannerHunterDefaults, scannerLevel } from '../src/analysis/hunter.ts'
 import { minutePressure } from '../src/analysis/weeklyPressure.ts'
 import { structureFromFive, structureWindows } from '../src/analysis/weeklyStructure.ts'
@@ -112,6 +113,15 @@ test('BTC LONG needs two observations, exits at the first wick crossing and beco
   const early = observe(start + 180)
   assert.equal(early.stage, 'IMMINENT')
   assert.ok(quote(start + 180).price < candidate.level.price)
+  const at = (start + 180) * 1000
+  const warning: ScanRow = { ...row, status: 'IMMINENT', radar: early, livePrice: quote(start + 180).price }
+  const list = (items: ScanRow[], now = at) => collectBreakouts({ btc: items }, new Map(), hunterDefaults, radarDefaults, now, new Map())
+  assert.equal(list([warning]).early, 1)
+  assert.equal(list([warning, warning]).duplicates, 1)
+  assert.equal(list([warning], early.validUntil + 1).rows.length, 0)
+  assert.equal(list([{ ...warning, firstCrossAt: at - 1 }]).rows.length, 0)
+  assert.equal(list([{ ...warning, livePrice: candidate.level.price }]).rows.length, 0)
+  assert.equal(collectBreakouts({ btc: [warning] }, new Map(), scannerHunterDefaults, scannerRadarDefaults, at, new Map()).early, 0)
   assert.ok(observe(start + 240).rejected.includes('wrong-side'))
   assert.equal(observe(start + 300).stage, 'CROSSED')
   assert.ok(observe(start + 360).rejected.includes('already-crossed'))

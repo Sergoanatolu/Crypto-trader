@@ -2,6 +2,7 @@ import { test, expect, type WebSocketRoute, type Locator } from '@playwright/tes
 import { existsSync, readFileSync } from 'node:fs'
 import { mockWorkerSockets } from './workerSockets'
 import { aggregateClosed } from '../../src/analysis/weeklyStructure'
+import type { ScanRow } from '../../src/analysis/types'
 import type { Bar } from '../../src/levels'
 
 async function expectNumberedTouches(canvas: Locator) {
@@ -59,7 +60,9 @@ test('activity screening uses ticker counts, survives a reload and keeps three a
   await expect(page.locator('.activity-count')).toContainText('LONG 1 · SHORT 3')
   await page.reload()
   await expect(page.locator('.activity-count')).toContainText('LONG 1 · SHORT 3')
-  await expect(page.getByRole('button', { name: /^Рівні · 3\+/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Налаштування', exact: true }).click()
+  await expect(touches).toHaveValue('3')
+  await expect(trades).toHaveValue('3')
 })
 
 test('the weekly chart fits all three historical tests and distinguishes a pending wick and an actual crossing', async ({ context, page }) => {
@@ -94,8 +97,9 @@ test('the weekly chart fits all three historical tests and distinguishes a pendi
 })
 
 const archive = new URL('../../artifacts/structure-BTCUSDT-1796860800.json', import.meta.url)
-if (existsSync(archive)) test('full 7-day worker backfill and live quote select the same BTC support as the chart', async ({ context, page }) => {
+if (existsSync(archive)) test('a monitored weekly support remains selectable on the chart without entering the breakout list', async ({ context, page }) => {
   const at = 1795584660, symbol = 'BTCUSDT'
+  const levelId = '5m:low:1795328700', modelId = `${symbol}:${levelId}`
   const minutes = (JSON.parse(readFileSync(archive, 'utf8')) as Bar[]).filter((b) => b.time < at)
   const last = minutes.at(-1)!
   const quoteVolume = minutes.slice(-1440).reduce((sum, b) => sum + b.quoteVolume!, 0)
@@ -120,8 +124,23 @@ if (existsSync(archive)) test('full 7-day worker backfill and live quote select 
     const data = series.filter((b) => b.time * 1000 >= start && b.time * 1000 <= end).slice(-Number(url.searchParams.get('limit')))
     await route.fulfill({ json: data.map((b) => [b.time * 1000, b.open, b.high, b.low, b.close, b.volume, null, b.quoteVolume, null, b.takerBuyVolume]) })
   })
+  // Observe the scanner's internal model without changing the worker or its messages.
+  await page.addInitScript((id) => {
+    window.Worker = class extends Worker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args)
+        this.addEventListener('message', ({ data }) => {
+          if (data.type !== 'result' || data.symbol !== 'BTCUSDT') return
+          const row = (data.rows as ScanRow[]).find((item) => item.id === id)
+          if (row?.weeklyContext?.complete) {
+            document.documentElement.dataset.testSupport = [row.status, row.direction, row.level.price, row.level.touches].join('/')
+          }
+        })
+      }
+    }
+  }, modelId)
   await page.goto('./')
-  await page.getByRole('button', { name: /^Біля рівня/ }).click()
+  await expect.poll(() => page.workers().length).toBeGreaterThan(0)
   const worker = page.workers()[0]
   await worker.evaluate((time) => {
     const origin = performance.now()
@@ -129,6 +148,8 @@ if (existsSync(archive)) test('full 7-day worker backfill and live quote select 
   }, at * 1000)
   await page.getByRole('button', { name: 'Сканувати всі пари' }).click()
   await expect(page.locator('.scanner-progress')).toContainText('історія 1/1', { timeout: 23000 })
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-test-support', 'WATCHING/SHORT/58943/3')
   await worker.evaluate(({ symbol, last, at }) => {
     const sockets = (globalThis as unknown as { __testSockets: { url: string; onmessage: (e: { data: string }) => void }[] }).__testSockets
     const market = sockets.find((s) => s.url.includes('btcusdt@kline_5m'))!
@@ -136,14 +157,13 @@ if (existsSync(archive)) test('full 7-day worker backfill and live quote select 
       i: '5m', t: last.time * 1000, o: last.open, h: last.high, l: last.low, c: last.close, v: last.volume, x: false,
     } } }) })
   }, { symbol, last, at })
-  const row = page.locator('[data-model-id="BTCUSDT:5m:low:1795328700"]')
-  await expect(row).toContainText('3 дот.')
-  await page.getByRole('button', { name: /^Рівні · 3\+/ }).click()
-  await expect(row).toContainText('Підтримка · 58,943')
-  await expect(row).toContainText('3 дот.')
-  await row.click()
+  await expect(root).toHaveAttribute('data-test-support', 'APPROACHING/SHORT/58943/3')
+  await expect(page.getByRole('button', { name: 'Пробої', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator(`[data-model-id="${modelId}"]`)).toHaveCount(0)
+  const selector = page.getByRole('combobox', { name: 'Значущі рівні' })
+  await selector.selectOption(levelId)
+  await expect(selector.locator('option:checked')).toContainText('SHORT · 58,943 · 3 дот.')
   await expect(page.locator('canvas.technical-canvas')).toHaveAttribute('data-valid-touches', '3')
-  await expect(page.locator('.chart-structure-tools')).toContainText('SHORT · 58,943')
   await expectNumberedTouches(page.locator('canvas.technical-canvas'))
   await page.screenshot({ path: 'artifacts/activity-levels.png' })
 })

@@ -30,9 +30,8 @@ try {
   evidence.status = await page.locator('.scanner-progress').innerText()
   evidence.diagnostics = await page.locator('.scanner-progress').evaluate((node) => ({ ...node.dataset }))
   delete evidence.diagnostics.radarFilters
-  evidence.modes = await page.locator('.hunter-modes').innerText()
+  evidence.breakouts = await page.getByRole('button', { name: 'Пробої', exact: true }).innerText()
   console.log(JSON.stringify({ pairs: count, baseCycleMs: evidence.baseCycleMs, diagnostics: evidence.diagnostics }))
-  await page.getByRole('button', { name: /^Біля рівня/ }).click()
   const selection = page.locator('button.scanner-table-row').first()
   if (await selection.count()) {
     const symbol = await selection.getAttribute('data-symbol')

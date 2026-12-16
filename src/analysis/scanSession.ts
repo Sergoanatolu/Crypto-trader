@@ -20,7 +20,6 @@ import { touchATRSeries } from './touches.ts'
 import { levelRejections } from './qualityControl.ts'
 import { runWeeklyHistory, type HistoryCoverage } from './weeklyHistory.ts'
 import { minutePressure } from './weeklyPressure.ts'
-import { forecastMotion } from './breakoutForecast.ts'
 import { structureWindows, type StructureWindows, type WeeklyStructure } from './weeklyStructure.ts'
 export type ScanCommand = {
   type: 'start'
@@ -228,6 +227,15 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
         }
         const d = boundaryDistance(candidate, event.price, event.at)
         if (outOfOrder && !crossedInWick(candidate, event, d.edge)) continue
+        // Retire the provisional row on a return or a late impulse. The
+        // original crossing remains in the ledger and the signal lock.
+        const attempt = live.get(candidate.id)
+        if (attempt?.status === 'BREAKOUT' && !outOfOrder && event.at > attempt.updatedAt * 1000
+          && (d.difference >= 0 || lateEntry(candidate, d, radarPolicy))) {
+          live.delete(candidate.id)
+          changed = true
+          continue
+        }
         const old = radar.get(candidate.id)?.radar
         const id = episodeId(candidate)
         const cadenceFor = (distancePct: number, distanceATR: number) => Math.max(200,
@@ -506,7 +514,6 @@ export async function runSession(command: ScanCommand, signal: AbortSignal, publ
           ...activityOf(currentMarket),
           firstDetectedAt: previous?.first ?? now / 1000, checkedAt: now, observedAt: now, eventAt,
           signalTime: transition ? eventAt : previous.time, freshUntil, dataQuality: current ? 'closed' : 'repairing' }
-        if (current) row.forecastMotion = forecastMotion(row, bars, last.time + frameSeconds(frame))
         const earlier = tradeMarks.get(episodeId(row))
         if (earlier && row.level.breakMark && earlier.at <= row.level.breakMark.at && earlier.at >= row.level.createdAt * 1000) {
           row.level = { ...row.level, breakMark: earlier }

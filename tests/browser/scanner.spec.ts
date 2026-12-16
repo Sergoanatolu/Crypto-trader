@@ -25,16 +25,16 @@ test('manual pair selection works without starting the scanner', async ({ page, 
   await page.goto('./')
   await expect(page.locator('.hunter-brand')).toHaveText('Crypto Trader')
   await expect(page.getByRole('button', { name: 'Ліквідність', exact: true })).toHaveCount(0)
-  await expect(page.locator('.hunter-modes button')).toHaveCount(6)
-  await expect(page.getByRole('button', { name: /^Рівні · 3\+/ })).toBeVisible()
-  await expect(page.locator('[data-scanner-mode=FORECAST]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.hunter-modes, [data-scanner-mode]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Майбутні пробої|Рівні · |Біля рівня|Радар пробоїв|Ретести|Ситуації)/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Пробої', exact: true })).toHaveCount(1)
   await expect(page.locator('.local-chart')).toBeVisible()
   await expect(page.locator('.hunter-rvol')).toBeVisible()
   await page.getByRole('textbox', { name: 'Знайти пару' }).fill('ETH')
   await page.locator('.market-list .market-row').filter({ hasText: 'ETHUSDT' }).click()
   await expect(page.locator('.local-chart-tools strong')).toHaveText('ETHUSDT')
   await expect(page.locator('.scanner-progress')).toContainText('Сканування зупинено')
-  await page.getByRole('button', { name: 'Ситуації', exact: true }).click()
+  await page.getByRole('button', { name: 'Пробої', exact: true }).click()
   await expect(page.locator('.market-list')).toBeHidden()
   await page.getByRole('button', { name: 'Пари', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Знайти пару' })).toHaveValue('ETH')
@@ -121,9 +121,7 @@ test('API limits are visible and scanning can be cancelled during cooldown', asy
   await page.goto('./')
   await expect(page.getByRole('alert')).toContainText('Binance')
   await page.locator('.hunter-bar > button').first().click()
-  await expect(page.locator('[data-scanner-mode=FORECAST]')).toHaveAttribute('aria-pressed', 'true')
-  await page.locator('[data-scanner-mode=READY]').click()
-  await expect(page.locator('[data-scanner-mode=READY]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Пробої', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.scanner-progress')).toContainText('Binance', { timeout: 20000 })
   await page.locator('.hunter-bar > button').first().click()
   await expect(page.locator('.scanner-progress')).toContainText('Сканування зупинено')
@@ -181,7 +179,6 @@ test('a complete 600-pair cycle is virtualized and deduplicated', async ({ page,
   await context.addInitScript((config) => localStorage.setItem('vanta-scanner-v2', JSON.stringify({ config })), { ...analysisConfig, requestSpacingMs: 1, cyclePauseMs: 60000 })
   const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('./')
-  await page.getByRole('button', { name: /^Біля рівня/ }).click()
   await page.locator('.hunter-bar > button').first().click()
   await expect(page.locator('.scanner-progress')).toContainText('600/600', { timeout: 100000 })
   expect(await page.locator('button.scanner-table-row').count()).toBeLessThanOrEqual(32)
@@ -196,9 +193,10 @@ test('a complete 600-pair cycle is virtualized and deduplicated', async ({ page,
   expect(errors).toEqual([])
 })
 
-test('future breakout view shows a time band and removes a crossed candidate', async ({ page, context }) => {
+test('only preparation and fresh crossings appear together and replace the same setup', async ({ page, context }) => {
   await markets(context)
   await context.addInitScript(() => {
+    localStorage.setItem('breakout-hunter-radar-v5', JSON.stringify({ selection: { enabled: false } }))
     const NativeWorker = window.Worker
     window.Worker = class extends NativeWorker {
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -210,8 +208,8 @@ test('future breakout view shows a time band and removes a crossed candidate', a
           const now = Date.now()
           const row = {
             id: 'forecast-btc', symbol: 'BTCUSDT', frame: '5m', direction: 'LONG', status: 'WATCHING', price: 99.4,
-            levelScore: 75, updatedAt: now / 1000, checkedAt: now, level: {
-              price: 100, low: 99.9, high: 100, touches: 3, distancePct: .6, distanceATR: 2.4, breakTime: null, confirmedAt: null,
+            levelScore: 75, updatedAt: now / 1000, checkedAt: now, volatilityPct: 1, level: {
+              id: 'level', anchorTime: now / 1000 - 7200, price: 100, low: 99.9, high: 100, touches: 3, distancePct: .6, distanceATR: 2.4, breakTime: null, confirmedAt: null,
             },
             forecastMotion: { at: now - 20, ttlMs: 60000, speed: .015, atr: .25 },
           }
@@ -219,25 +217,39 @@ test('future breakout view shows a time band and removes a crossed candidate', a
             type: 'result', symbol: 'BTCUSDT', frame: '5m', rows, alerts: [],
             records: { snapshots: [], events: [] }, outcomes: [],
           } }))
-          publish([row])
-          window.addEventListener('test-cross', () => publish([{
-            ...row, status: 'BREAKOUT', firstCrossAt: Date.now(),
-            level: { ...row.level, breakTime: Date.now() / 1000 },
-          }]), { once: true })
+          const warning = { ...row, status: 'PRE_BREAKOUT', livePrice: 99.8, confirmed: true,
+            radar: { stage: 'PRE_BREAKOUT', rejected: [], firstAt: now, exchangeEventAt: now, validUntil: now + 10000,
+              episodeId: row.id, distancePct: .2, distanceATR: .2, score: 85 } }
+          const crossed = { ...row, status: 'BREAKOUT', firstCrossAt: now, livePrice: 100.1,
+            level: { ...row.level, breakTime: now / 1000 } }
+          const other = { ...crossed, symbol: 'ETHUSDT', id: 'other', status: 'CONFIRMED', confirmed: true }
+          const excluded = ['RETEST', 'LATE', 'INVALIDATED', 'FALSE_BREAKOUT'].map(status =>
+            ({ ...crossed, status, id: status, symbol: status, level: { ...crossed.level, retestAt: now / 1000 } }))
+          publish([row, ...excluded, { ...crossed, id: 'old', firstCrossAt: now - 601000 }])
+          window.addEventListener('test-prepare', () => publish([warning, other, ...excluded]), { once: true })
+          window.addEventListener('test-cross', () => publish([warning, crossed, other]), { once: true })
+          window.addEventListener('test-return', () => publish([{ ...crossed, livePrice: row.price }, other]), { once: true })
         }
       }
     }
   })
   await page.goto('./')
-  await expect(page.locator('[data-scanner-mode=FORECAST]')).toHaveAttribute('aria-pressed', 'true')
-  await page.locator('.hunter-bar > button').first().click()
+  await page.getByRole('button', { name: 'Сканувати всі пари' }).click()
+  const signals = page.locator('.scanner-table-row')
   const row = page.locator('[data-model-id=forecast-btc]')
-  await expect(row).toContainText('BTCUSDT')
-  await expect(row).toContainText('30–60 хв')
+  await expect(page.locator('.scanner-empty')).toContainText('Поки немає')
+  await page.evaluate(() => window.dispatchEvent(new Event('test-prepare')))
+  await expect(signals).toHaveCount(2)
+  await expect(signals.first()).toContainText('Підготовка')
+  await expect(signals.last()).toContainText('Підтверджений пробій')
   await page.evaluate(() => window.dispatchEvent(new Event('test-cross')))
+  await expect(row).toHaveAttribute('data-status', 'BREAKOUT')
+  await expect(signals).toHaveCount(2)
+  await page.evaluate(() => window.dispatchEvent(new Event('test-return')))
   await expect(row).toHaveCount(0)
-  await page.locator('[data-scanner-mode=BREAKOUT]').click()
-  await expect(row).toBeVisible()
+  await expect(signals).toHaveCount(1)
+  await page.getByRole('button', { name: 'Зупинити' }).click()
+  await expect(signals).toHaveCount(0)
 })
 
 test('a marked level sends one browser notification before the crossing', async ({ page, context }) => {
