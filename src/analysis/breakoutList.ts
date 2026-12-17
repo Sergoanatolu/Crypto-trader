@@ -1,15 +1,14 @@
 import { activityOf, marketRejections, selectionPriority } from './breakoutSelection.ts'
 import { upcomingBreakout } from './breakoutForecast.ts'
-import { analysisConfig, type AnalysisConfig } from './config.ts'
-import { beforeBoundaryCenter, breakoutEventAt, distanceToBoundary, hasCurrentLevel, isPreBreakout, qualifies, scannerLevel, type HunterPolicy } from './hunter.ts'
+import { beforeBoundaryCenter, breakoutEventAt, distanceToBoundary, hasCurrentLevel, isPreBreakout, qualifies, type HunterPolicy } from './hunter.ts'
 import { boundaryDistance, isWarning, lateEntry, type RadarPolicy } from './preBreakout.ts'
 import { topSetups } from './runtime.ts'
 import type { ScanMarket, ScanRow } from './types.ts'
 
 // A crossing supersedes preparation for that same level. Independent
 // warnings stay at the top of the visible list.
-const precedence = { retest: 0, breakout: 1, ready: 2, near: 3, forecast: 4, level: 5 }
-const displayOrder = { ready: 0, breakout: 1, retest: 2, near: 3, forecast: 4, level: 5 }
+const precedence = { retest: 0, breakout: 1, ready: 2, near: 3, forecast: 4 }
+const displayOrder = { ready: 0, breakout: 1, retest: 2, near: 3, forecast: 4 }
 export type BreakoutItem = ScanRow & {
   listStage: keyof typeof precedence
   forecast?: ReturnType<typeof upcomingBreakout>
@@ -17,7 +16,7 @@ export type BreakoutItem = ScanRow & {
 
 export function collectBreakouts(entries: Record<string, ScanRow[]>, markets: ReadonlyMap<string, ScanMarket>,
   policy: HunterPolicy, radar: RadarPolicy, now: number,
-  ranks: ReadonlyMap<string, { probability: number; at: number }>, geometry: AnalysisConfig = analysisConfig) {
+  ranks: ReadonlyMap<string, { probability: number; at: number }>) {
   const candidates: BreakoutItem[] = []
   for (const batch of Object.values(entries)) for (const item of batch) {
     if (item.status === 'LATE' || item.status === 'INVALIDATED' || item.status === 'FALSE_BREAKOUT') continue
@@ -44,15 +43,15 @@ export function collectBreakouts(entries: Record<string, ScanRow[]>, markets: Re
     } else if (isPreBreakout(row) && !isWarning(row.status) && !row.stabilityModelMissing
       && !row.level.breakMark && row.firstCrossAt == null && row.radar?.crossedAt == null
       && beforeBoundaryCenter(row, row.livePrice ?? row.price, now / 1000)) {
-      const forecast = row.forecastMotion && hasCurrentLevel(row, policy, now) ? upcomingBreakout(row, now) : undefined
+      const hasSetupShape = row.boundaryType === 'range' ? row.consolidationScore >= policy.rangeScore : row.compressionScore >= policy.compression
+      const forecast = hasSetupShape && row.forecastMotion && hasCurrentLevel(row, policy, now)
+        ? upcomingBreakout(row, now) : undefined
       if (stage === 'NEAR LEVEL' && row.radar && now - row.radar.exchangeEventAt <= radar.ttlMs
         && (!newer || row.level.distanceATR <= radar.limits.nearATR
           && row.level.distanceATR - row.radar.distanceATR <= radar.limits.retreatATR)) {
         candidates.push({ ...row, listStage: 'near', forecast })
       } else if (forecast) {
         candidates.push({ ...row, listStage: 'forecast', forecast })
-      } else if (scannerLevel(row, policy, geometry, now)) {
-        candidates.push({ ...row, listStage: 'level' })
       }
     }
   }

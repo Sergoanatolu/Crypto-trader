@@ -60,7 +60,6 @@ const statusLabels: Partial<Record<Status, string>> = {
 function SituationStage({ row, now }: { row: BreakoutItem; now: number }) {
   const distance = `${row.level.distancePct.toFixed(2)}%`
   const estimate = row.forecast && `${row.forecast.from}–${row.forecast.to} хв`
-  if (row.listStage === 'level') return <small><b>{row.direction === 'LONG' ? 'Рівень опору' : 'Рівень підтримки'}</b> · {distance}</small>
   if (row.listStage === 'forecast') return <small><b>Прогноз</b> · {estimate} · {distance}</small>
   if (row.listStage === 'near') return <small><b>Біля рівня</b> · {distance}{estimate && ` · прогноз ${estimate}`}</small>
   const ready = row.listStage === 'ready'
@@ -334,8 +333,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
 
   const marketMap = useMemo(() => new Map(markets.map((market) => [market.symbol, market])), [markets])
   const { rows: breakouts, early, crossed, duplicates } = useMemo(() => running
-    ? collectBreakouts(entries, marketMap, policy, radarPolicy, now, aiRanks, geometry)
-    : { rows: [], early: 0, crossed: 0, duplicates: 0 }, [running, entries, marketMap, policy, radarPolicy, now, aiRanks, geometry])
+    ? collectBreakouts(entries, marketMap, policy, radarPolicy, now, aiRanks)
+    : { rows: [], early: 0, crossed: 0, duplicates: 0 }, [running, entries, marketMap, policy, radarPolicy, now, aiRanks])
   const rows = useMemo(() => {
     const search = query.trim().toUpperCase()
     return breakouts.filter((row) => (direction === 'ALL' || direction === row.direction) && row.symbol.includes(search))

@@ -162,7 +162,7 @@ if (existsSync(archive)) test('the unified list opens the monitored weekly suppo
   const row = page.locator(`[data-model-id="${modelId}"]`)
   await expect(row).toContainText('Біля рівня')
   await expect(row).toContainText('58,943 · 3 дот.')
-  await expect(page.locator('[data-stage="level"]').first()).toContainText('Рівень опору')
+  await expect(page.locator('[data-stage="level"]')).toHaveCount(0)
   await row.click()
   await expect(page.locator('.chart-structure-tools')).toContainText('SHORT · 58,943 · 3 дот.')
   await expect(page.locator('canvas.technical-canvas')).toHaveAttribute('data-valid-touches', '3')

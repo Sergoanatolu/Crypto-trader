@@ -25,10 +25,11 @@ const report = (end: number) => analyzeMarket({ symbol: data.symbol, frame: '5m'
   earlyTracking: true, structureWindows, hunterPolicy: hunterDefaults })
 const setup = report(at).setups.find((item) => item.level.id === id)!
 
-test('the scanner shows a tested support separately and never promotes an unfinished or expired third test', () => {
+test('a chart support remains valid but does not enter the breakout list without a signal', () => {
   const row: ScanRow = { ...setup, checkedAt: at * 1000, quoteVolume: NaN, change: NaN, weeklyRequired: true }
   const check = (patch: Partial<ScanRow>) => scannerLevel({ ...row, ...patch }, scannerHunterDefaults, cfg, at * 1000)
   assert.equal(check({}), true)
+  assert.equal(collectBreakouts({ btc: [row] }, new Map(), scannerHunterDefaults, scannerRadarDefaults, at * 1000, new Map()).rows.length, 0)
   assert.deepEqual(setup.weeklyContext?.higherFrames, ['15m', '1H'])
   assert.equal(check({ weeklyContext: undefined }), false)
   assert.equal(check({ livePrice: setup.level.price }), false)

@@ -208,7 +208,7 @@ test('one list labels forecasts, watches, warnings, crossings and retests withou
           const now = Date.now()
           const row = {
             id: 'forecast-btc', symbol: 'BTCUSDT', frame: '5m', direction: 'LONG', status: 'WATCHING', price: 99.4,
-            levelScore: 75, updatedAt: now / 1000, checkedAt: now, volatilityPct: 1, level: {
+            levelScore: 75, compressionScore: 85, updatedAt: now / 1000, checkedAt: now, volatilityPct: 1, level: {
               id: 'level', anchorTime: now / 1000 - 7200, price: 100, low: 99.9, high: 100, touches: 3, distancePct: .6, distanceATR: 2.4, breakTime: null, confirmedAt: null,
             },
             forecastMotion: { at: now - 20, ttlMs: 60000, speed: .015, atr: .25 },
@@ -227,7 +227,8 @@ test('one list labels forecasts, watches, warnings, crossings and retests withou
           const near = { ...row, status: 'APPROACHING', radar: { ...warning.radar, stage: 'APPROACHING', nearEligible: true } }
           const excluded = ['LATE', 'INVALIDATED', 'FALSE_BREAKOUT'].map(status =>
             ({ ...crossed, status, id: status, symbol: status, level: { ...crossed.level, retestAt: now / 1000 } }))
-          publish([row, ...excluded, { ...crossed, id: 'old', firstCrossAt: now - 601000 },
+          const wif = { ...row, id: 'wif-zero-compression', symbol: 'WIFUSDT', compressionScore: 0 }
+          publish([row, wif, ...excluded, { ...crossed, id: 'old', firstCrossAt: now - 601000 },
             { ...retest, level: { ...retest.level, retestAt: now / 1000 - 601 } }])
           window.addEventListener('test-near', () => publish([row, near, other, retest]), { once: true })
           window.addEventListener('test-prepare', () => publish([warning, near, other, ...excluded]), { once: true })
@@ -242,6 +243,7 @@ test('one list labels forecasts, watches, warnings, crossings and retests withou
   const signals = page.locator('.scanner-table-row')
   const row = page.locator('[data-model-id=forecast-btc]')
   await expect(signals).toHaveCount(1)
+  await expect(page.locator('[data-model-id=wif-zero-compression]')).toHaveCount(0)
   await expect(row).toContainText('Прогноз · 30–60 хв')
   await page.evaluate(() => window.dispatchEvent(new Event('test-near')))
   await expect(row).toContainText('Біля рівня')
