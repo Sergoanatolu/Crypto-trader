@@ -50,6 +50,25 @@ export function decodeScannerSettings(value: unknown): ScannerSettings {
   }
   return result
 }
+export const hunterGeometryKey = 'breakout-hunter-geometry-v5'
+export const defaultHunterGeometry = { ...analysisConfig, independentBars: 12 }
+export const decodeHunterGeometry = (config: unknown) =>
+  decodeScannerSettings({ config: { ...defaultHunterGeometry, ...(config && typeof config === 'object' ? config : {}) } }).config
+
+export function readHunterGeometry(storage: Pick<Storage, 'getItem'>): AnalysisConfig {
+  const read = (key: string) => {
+    try { return JSON.parse(storage.getItem(key) ?? 'null') as unknown } catch { return null }
+  }
+  const current = read(hunterGeometryKey)
+  if (current && typeof current === 'object') return decodeHunterGeometry(current)
+  const previous = read('breakout-hunter-geometry-v4')
+  const legacy = decodeScannerSettings(read('vanta-scanner-v2')).config
+  const migrated = previous && typeof previous === 'object' ? decodeHunterGeometry(previous) : legacy
+  // Upgrade the old default, not an explicitly different interval.
+  return { ...migrated, independentBars: migrated.independentBars === analysisConfig.independentBars
+    ? defaultHunterGeometry.independentBars : migrated.independentBars }
+}
+
 export function matchesFilters(row: ScanRow, settings: ScannerSettings, favorites: string[], consolidationBars = 0) {
   return (settings.direction === 'ALL' || row.direction === settings.direction) && row.quoteVolume >= settings.volume * 1e6
     && row.level.touches >= settings.touches && row.level.distancePct <= settings.distance

@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import { analysisConfig } from '../src/analysis/config.ts'
 import { detectorConfig, detectTouches, touchTolerance, touchATRSeries, type TouchModel } from '../src/analysis/touches.ts'
-import { decodeScannerSettings } from '../src/analysis/scannerSettings.ts'
+import { decodeScannerSettings, defaultHunterGeometry, hunterGeometryKey, readHunterGeometry } from '../src/analysis/scannerSettings.ts'
 import type { Bar } from '../src/levels.ts'
 
 const step = 300, start = 1700000000
@@ -85,4 +85,27 @@ test('user-adjustable thresholds are bounded and survive settings decode', () =>
   assert.deepEqual(detectorConfig(config), { zoneATR: .31, touchTickMultiplier: 11, touchDepartureATR: .7, reaction: .65, independentBars: 7 })
   assert.equal(config.touchGeometry, 1)
   assert.equal(decodeScannerSettings({ config: { history: 1, touchATRPeriod: 90 } }).config.touchATRPeriod, 59)
+})
+
+test('scanner spacing treats clustered tests as one but keeps separated returns', () => {
+  const policy = detectorConfig(defaultHunterGeometry)
+  const clustered = [100, 98.9, 99, 100, 98.9, 99, 100, 98.9].map((high, i) => candle(i, high))
+  assert.equal(run(clustered).valid.length, 3)
+  assert.deepEqual(run(clustered, fixed, 0, policy).valid.map((touch) => touch.at), [at(0)])
+  const separated = Array.from({ length: 26 }, (_, i) => candle(i, i % 12 === 0 ? 100 : 98.9))
+  assert.deepEqual(run(separated, fixed, 0, policy).valid.map((touch) => touch.at), [at(0), at(12), at(24)])
+  const noDeparture = Array.from({ length: 26 }, (_, i) => candle(i, i % 12 === 0 ? 100 : 99.55))
+  assert.equal(run(noDeparture, fixed, 0, policy).valid.length, 0)
+})
+
+test('scanner upgrades the old default and preserves custom and newly saved intervals', () => {
+  const v4 = 'breakout-hunter-geometry-v4'
+  const read = (values: Record<string, unknown>) =>
+    readHunterGeometry({ getItem: (key) => key in values ? JSON.stringify(values[key]) : null })
+  assert.equal(read({}).independentBars, 12)
+  const upgraded = read({ [v4]: { independentBars: 3, zoneATR: 0.4 } })
+  assert.equal(upgraded.independentBars, 12)
+  assert.equal(upgraded.zoneATR, 0.4)
+  assert.equal(read({ [v4]: { independentBars: 8 } }).independentBars, 8)
+  assert.equal(read({ [hunterGeometryKey]: { independentBars: 3 } }).independentBars, 3)
 })

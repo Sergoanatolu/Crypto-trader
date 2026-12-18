@@ -11,7 +11,7 @@ import { collectBreakouts, type BreakoutItem } from './analysis/breakoutList'
 import { structureWindows, type StructureWindows } from './analysis/weeklyStructure'
 import type { HistoryCoverage } from './analysis/weeklyHistory'
 import type { SignalOutcome } from './analysis/outcomes'
-import { decodeScannerSettings } from './analysis/scannerSettings'
+import { decodeHunterGeometry, hunterGeometryKey, readHunterGeometry } from './analysis/scannerSettings'
 import type { Direction, ScanMarket, ScanRow, Status } from './analysis/types'
 import { capturedFacts, type LiveFacts } from './market/facts'
 import { subscribeBookFacts } from './market/bookFeed'
@@ -166,8 +166,8 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
   const [draft, setDraft] = useState(policy)
   const [radarPolicy, setRadarPolicy] = useSavedState('breakout-hunter-radar-v5', scannerRadarDefaults, decodeRadar)
   const [radarDraft, setRadarDraft] = useState(radarPolicy)
-  const [legacy] = useSavedState('vanta-scanner-v2', decodeScannerSettings(null), decodeScannerSettings)
-  const [geometry, setGeometry] = useSavedState('breakout-hunter-geometry-v4', legacy.config, (value) => decodeScannerSettings({ config: value }).config)
+  const [initialGeometry] = useState(() => readHunterGeometry(localStorage))
+  const [geometry, setGeometry] = useSavedState(hunterGeometryKey, initialGeometry, decodeHunterGeometry)
   const [touchDraft, setTouchDraft] = useState(geometry)
   const [watch] = useSavedState<string[]>('breakout-hunter-watch-v4', [], (value) => Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
   const [alertPolicy, setAlertPolicy] = useSavedState('breakout-hunter-alerts-v5', alertDefaults, decodeAlerts)
@@ -435,7 +435,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
     {configuring && <ScannerSettings hunter={draft} radar={radarDraft} onHunter={setDraft} onRadar={setRadarDraft} onSave={() => {
       const next = decodeHunter(draft), radar = decodeRadar(radarDraft)
       setPolicy(next); setDraft(next); setRadarPolicy(radar); setRadarDraft(radar)
-      const validated = decodeScannerSettings({ config: touchDraft }).config
+      const validated = decodeHunterGeometry(touchDraft)
       setGeometry(validated); setTouchDraft(validated); setConfiguring(false)
     }}>
       <fieldset className="activity-settings">
@@ -493,6 +493,7 @@ export function BreakoutScanner({ markets, connection, marketError, onSelect, se
         </div>
       </details>
       <details><summary>Перевірка дотиків</summary>
+        <p>Новий дотик зараховується після відходу ціни й повернення до рівня. Типова відстань між тестами: 12 свічок (1 година на 5m).</p>
         <div className="scanner-filter-grid">
           {(Object.keys(touchRanges) as (keyof typeof touchRanges)[]).map((key) => <label key={key}>{touchLabels[key]}
             <input type="number" min={touchRanges[key][0]} max={touchRanges[key][1]} step={key === 'independentBars' || key === 'touchATRPeriod' ? 1 : 'any'} value={touchDraft[key]}

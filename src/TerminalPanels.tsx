@@ -1,11 +1,11 @@
 import { readHunter } from './analysis/hunter'
 import type { SignalOutcome } from './analysis/outcomes'
 import { BacktestResearch } from './BacktestResearch'
-import { decodeScannerSettings } from './analysis/scannerSettings'
+import { readHunterGeometry } from './analysis/scannerSettings'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { defaultExecution, toCSV } from './analysis/backtest'
 import type { runBacktest } from './analysis/backtest'
-import { analysisConfig, frameSeconds, scanFrames } from './analysis/config'
+import { frameSeconds, scanFrames } from './analysis/config'
 import { fetchBars, fetchHistoricalContext } from './marketBars'
 import { publicJSON, finite } from './market/analytics'
 import { readRecords, appendRecords } from './analysis/journal'
@@ -35,8 +35,7 @@ export function BacktestPanel({ symbol }: { symbol: string }) {
         if (Array.isArray(raw)) { funding = raw.flatMap((f) => finite(f.fundingRate) !== null && finite(f.fundingTime) !== null ? [{ time: Number(f.fundingTime) / 1000, rate: Number(f.fundingRate) }] : []); if (raw.length >= 1000) { funding = undefined; fundingNote = 'Funding: перевищено доступне вікно, виключено з net.' } }
       } catch { fundingNote = 'Funding N/A: net буде без funding.' }
       const hunterPolicy = readHunter()
-      let config = analysisConfig
-      try { config = decodeScannerSettings(JSON.parse(localStorage.getItem('breakout-hunter-geometry-v4') ?? 'null') ? { config: JSON.parse(localStorage.getItem('breakout-hunter-geometry-v4')!) } : JSON.parse(localStorage.getItem('vanta-scanner-v2') ?? '{}')).config } catch { /* Defaults remain available. */ }
+      const config = readHunterGeometry(localStorage)
       const { series: higherSeries, unavailable } = await fetchHistoricalContext(symbol, frame, bars, hunterPolicy.higherFrames, config.history, signal)
       if (unavailable.length) fundingNote += ` HTF N/A: ${unavailable.join(', ')}.`
       if (signal.aborted) return
